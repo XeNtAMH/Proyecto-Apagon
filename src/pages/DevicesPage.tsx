@@ -1,6 +1,24 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Icon, type IconName } from '../components/Icon';
-import type { DeviceCategory, DevicePreset } from '../data/devicePresets';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Icon } from '../components/Icon';
+import {
+  CATEGORY_META_BY_ID,
+  DEVICE_CATEGORY_META,
+  UNKNOWN_DEVICE_SUFFIX,
+  createUnknownDevice,
+  getCategoryMeta,
+  isUnknownDeviceId,
+} from '../lib/deviceCategories';
+import type {
+  CatalogDevice,
+  DeviceCategory,
+  LoadedDeviceCatalog,
+} from '../lib/deviceCatalog';
+import {
+  brandCounts,
+  deviceDisplayName,
+  groupByCategory,
+  searchDevices,
+} from '../lib/deviceSearch';
 import { createId } from '../lib/id';
 import { getCapacityWh } from '../lib/schedule';
 import { useAppStore } from '../store/useAppStore';
@@ -9,7 +27,6 @@ import type { Device } from '../types';
 type CapacityUnit = 'mah' | 'wh';
 type FeedbackType = 'error' | 'success' | 'warning';
 type Feedback = { type: FeedbackType; message: string };
-type PresetModule = typeof import('../data/devicePresets');
 
 interface DeviceFormState {
   name: string;
@@ -27,17 +44,10 @@ const EMPTY_FORM: DeviceFormState = {
   efficiency: '85',
 };
 
-const CATEGORY_ICONS: Record<DeviceCategory, IconName> = {
-  phone: 'phone',
-  powerbank: 'battery',
-  laptop: 'monitor',
-  tablet: 'tablet',
-  ups: 'plug',
-  router: 'wifi',
-  fan: 'fan',
-  lamp: 'lamp',
-  other: 'bolt',
-};
+/** Resultados que se pintan de una vez; «Ver más» añade otro bloque. */
+const RESULTS_STEP = 30;
+/** Marcas que se ofrecen como filtro rápido dentro de una categoría. */
+const BRAND_CHIPS = 8;
 
 const NUMBER_FORMAT = new Intl.NumberFormat('es', {
   maximumFractionDigits: 1,
@@ -69,13 +79,21 @@ function formFromDevice(device: Device): DeviceFormState {
   };
 }
 
-/** ¿El dispositivo sigue teniendo exactamente los valores del preset? */
-function matchesPreset(device: Device, preset: DevicePreset): boolean {
+/** ¿Sigue siendo el equipo «No sé» con los valores conservadores sin tocar? */
+function isConservativeDevice(device: Device): boolean {
+  const presetId = device.presetId;
+  if (!isUnknownDeviceId(presetId)) return false;
+
+  const category = presetId!.slice(
+    0,
+    presetId!.length - UNKNOWN_DEVICE_SUFFIX.length,
+  ) as DeviceCategory;
+  const meta = CATEGORY_META_BY_ID[category];
+  if (!meta) return true;
+
   return (
-    Math.abs(getCapacityWh(device) - preset.batteryWh) < 0.15 &&
-    Math.abs(device.chargerWatts - preset.chargeWatts) < 0.01 &&
-    Math.abs((device.efficiency ?? 0.85) - (preset.efficiency ?? 0.85)) <
-      0.005
+    Math.abs(getCapacityWh(device) - meta.fallback.batteryWh) < 0.15 &&
+    Math.abs(device.chargerWatts - meta.fallback.chargeWatts) < 0.01
   );
 }
 
@@ -85,6 +103,44 @@ function getErrorMessage(error: unknown): string {
     : 'No se pudo guardar el dispositivo.';
 }
 
+interface DeviceRowProps {
+  device: CatalogDevice;
+  showCategory?: boolean;
+  disabled?: boolean;
+  onSelect: (device: CatalogDevice) => void;
+}
+
+/** Fila de resultado: icono del tipo, nombre y datos técnicos resumidos. */
+function DeviceRow({
+  device,
+  showCategory = false,
+  disabled = false,
+  onSelect,
+}: DeviceRowProps) {
+  const meta = getCategoryMeta(device.category);
+  return (
+    <button
+      className="preset-option"
+      type="button"
+      onClick={() => onSelect(device)}
+      disabled={disabled}
+    >
+      <span className="category-icon category-icon-small" aria-hidden="true">
+        <Icon name={meta.icon} size={20} />
+      </span>
+      <span className="preset-copy">
+        <span className="preset-name">{deviceDisplayName(device)}</span>
+        <span className="preset-specs">
+          {showCategory ? `${meta.label} · ` : ''}
+          {NUMBER_FORMAT.format(device.batteryWh)} Wh ·{' '}
+          {NUMBER_FORMAT.format(device.chargeWatts)} W
+        </span>
+      </span>
+      <Icon name="arrow-right" size={19} />
+    </button>
+  );
+}
+
 export function DevicesPage() {
   const devices = useAppStore((state) => state.devices);
   const settings = useAppStore((state) => state.settings);
@@ -92,13 +148,15 @@ export function DevicesPage() {
   const deleteDevice = useAppStore((state) => state.deleteDevice);
   const updateSettings = useAppStore((state) => state.updateSettings);
 
-  const [catalog, setCatalog] = useState<PresetModule | null>(null);
+  const [catalog, setCatalog] = useState<LoadedDeviceCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [category, setCategory] = useState<DeviceCategory | null>(null);
   const [query, setQuery] = useState('');
+  const [brand, setBrand] = useState<string | null>(null);
+  const [limit, setLimit] = useState(RESULTS_STEP);
 
   const [editorId, setEditorId] = useState<string | null>(null);
   const [editorJustSaved, setEditorJustSaved] = useState(false);
@@ -109,14 +167,17 @@ export function DevicesPage() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   // El catálogo vive en un chunk aparte: nunca entra en el JS inicial.
+  // `loadDeviceCatalog` intenta `data/devices.json` y cae al respaldo del
+  // bundle si no hay red, así que la pantalla siempre tiene equipos.
   useEffect(() => {
     if (catalog) return;
     let cancelled = false;
     setCatalogError(null);
 
-    import('../data/devicePresets')
-      .then((module) => {
-        if (!cancelled) setCatalog(module);
+    import('../lib/deviceCatalog')
+      .then((module) => module.loadDeviceCatalog())
+      .then((loaded) => {
+        if (!cancelled) setCatalog(loaded);
       })
       .catch(() => {
         if (!cancelled) {
@@ -137,6 +198,8 @@ export function DevicesPage() {
     setPickerOpen(true);
     setCategory(null);
     setQuery('');
+    setBrand(null);
+    setLimit(RESULTS_STEP);
     setEditorId(null);
     setEditorJustSaved(false);
     setAdvancedOpen(false);
@@ -148,6 +211,8 @@ export function DevicesPage() {
     setPickerOpen(false);
     setCategory(null);
     setQuery('');
+    setBrand(null);
+    setLimit(RESULTS_STEP);
   };
 
   const closeEditor = () => {
@@ -161,6 +226,7 @@ export function DevicesPage() {
     setPickerOpen(false);
     setCategory(null);
     setQuery('');
+    setBrand(null);
     setEditorId(device.id);
     setEditorJustSaved(false);
     setAdvancedOpen(true);
@@ -172,16 +238,16 @@ export function DevicesPage() {
     setForm((current) => ({ ...current, ...patch }));
   };
 
-  const handlePresetSelect = async (preset: DevicePreset) => {
+  const handleDeviceSelect = async (selected: CatalogDevice) => {
     if (saving) return;
 
     const device: Device = {
       id: createId('device'),
-      name: catalog ? catalog.presetName(preset) : preset.model,
-      capacityWh: preset.batteryWh,
-      chargerWatts: preset.chargeWatts,
-      efficiency: preset.efficiency ?? 0.85,
-      presetId: preset.id,
+      name: deviceDisplayName(selected),
+      capacityWh: selected.batteryWh,
+      chargerWatts: selected.chargeWatts,
+      efficiency: selected.efficiency,
+      presetId: selected.id,
     };
 
     setSaving(true);
@@ -194,14 +260,14 @@ export function DevicesPage() {
       setAdvancedOpen(false);
       setForm(formFromDevice(device));
 
-      const isFallback = catalog?.isUnknownPresetId(preset.id) ?? false;
+      const isFallback = isUnknownDeviceId(selected.id);
       setFeedback({
         type: isFallback ? 'warning' : 'success',
         message: isFallback
           ? `${device.name} añadido con valores conservadores (${NUMBER_FORMAT.format(
-              preset.batteryWh,
+              selected.batteryWh,
             )} Wh · ${NUMBER_FORMAT.format(
-              preset.chargeWatts,
+              selected.chargeWatts,
             )} W). Si conoces los datos de la etiqueta, ajústalos en «Ajustes avanzados».`
           : `${device.name} añadido. Ya puedes usarlo para estimar la carga.`,
       });
@@ -331,16 +397,57 @@ export function DevicesPage() {
     return Math.round(capacityWh * 10) / 10;
   })();
 
-  const currentCategory = catalog?.DEVICE_CATEGORIES.find(
-    (item) => item.id === category,
+  const categoryMeta = category ? getCategoryMeta(category) : null;
+
+  /** Coincidencias en toda la lista o dentro de la categoría elegida. */
+  const matches = useMemo(() => {
+    if (!catalog) return [];
+    return searchDevices(catalog.devices, query, { category });
+  }, [catalog, query, category]);
+
+  const brands = useMemo(() => {
+    if (!catalog || !category) return [];
+    return brandCounts(
+      catalog.devices.filter((device) => device.category === category),
+    ).slice(0, BRAND_CHIPS);
+  }, [catalog, category]);
+
+  const filtered = useMemo(
+    () => (brand ? matches.filter((device) => device.brand === brand) : matches),
+    [matches, brand],
   );
-  const categoryPresets =
-    catalog && category ? catalog.getPresetsByCategory(category) : [];
-  const results = catalog
-    ? catalog.searchPresets(categoryPresets, query)
-    : [];
-  const unknownPreset =
-    catalog && category ? catalog.getUnknownPreset(category) : null;
+
+  const visible = useMemo(
+    () => filtered.slice(0, limit),
+    [filtered, limit],
+  );
+
+  const groups = useMemo(
+    () => (category ? [] : groupByCategory(visible)),
+    [category, visible],
+  );
+
+  const unknownDevice = category ? createUnknownDevice(category) : null;
+  const searching = query.trim().length > 0;
+
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    setBrand(null);
+    setLimit(RESULTS_STEP);
+  };
+
+  const pickCategory = (id: DeviceCategory) => {
+    setCategory(id);
+    setBrand(null);
+    setLimit(RESULTS_STEP);
+  };
+
+  const clearCategory = () => {
+    setCategory(null);
+    setQuery('');
+    setBrand(null);
+    setLimit(RESULTS_STEP);
+  };
 
   return (
     <div className="page">
@@ -383,7 +490,9 @@ export function DevicesPage() {
             <div>
               <p className="eyebrow">Paso {category ? 2 : 1} de 2</p>
               <h2 id="device-picker-title">
-                {category ? '¿Cuál es el modelo?' : '¿Qué quieres cargar?'}
+                {categoryMeta
+                  ? `¿Cuál es tu ${categoryMeta.label.toLowerCase()}?`
+                  : '¿Qué equipo quieres cargar?'}
               </h2>
             </div>
             <button
@@ -416,110 +525,232 @@ export function DevicesPage() {
           )}
 
           {catalog && !category && (
-            <div className="category-grid">
-              {catalog.DEVICE_CATEGORIES.map((item) => (
-                <button
-                  className="category-option"
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setCategory(item.id);
-                    setQuery('');
-                  }}
-                  disabled={saving}
-                >
-                  <span className="category-icon" aria-hidden="true">
-                    <Icon name={CATEGORY_ICONS[item.id]} size={25} />
-                  </span>
-                  <span className="category-copy">
-                    <span className="category-label">{item.label}</span>
-                    <span className="category-hint">{item.hint}</span>
-                  </span>
-                </button>
-              ))}
+            <div className="device-picker-step">
+              <div className="device-search">
+                <label className="field">
+                  <span>Busca tu equipo</span>
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => updateQuery(event.target.value)}
+                    placeholder="Marca, modelo o como lo llamas…"
+                    autoComplete="off"
+                  />
+                </label>
+                <p className="hint">
+                  Sirve el nombre del equipo o lo que es: «Samsung A03»,
+                  «batería», «abanico», «bombillo», «no break». Hay{' '}
+                  {NUMBER_FORMAT.format(catalog.devices.length)} equipos en la
+                  lista.
+                </p>
+              </div>
+
+              {searching && (
+                <>
+                  <p className="hint" role="status">
+                    {filtered.length}{' '}
+                    {filtered.length === 1
+                      ? 'equipo encontrado'
+                      : 'equipos encontrados'}
+                    .
+                  </p>
+
+                  {filtered.length > 0 ? (
+                    <div className="result-groups">
+                      {groups.map((group) => (
+                        <div className="result-group" key={group.category}>
+                          <p className="result-group-head">{group.label}</p>
+                          <ul className="preset-list">
+                            {group.devices.map((item) => (
+                              <li key={item.id}>
+                                <DeviceRow
+                                  device={item}
+                                  showCategory
+                                  disabled={saving}
+                                  onSelect={handleDeviceSelect}
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="empty-list-copy">
+                      No encontramos «{query.trim()}». Prueba con la marca o
+                      elige el tipo de equipo abajo: dentro de cada tipo puedes
+                      usar «No sé cuál es».
+                    </p>
+                  )}
+
+                  {filtered.length > visible.length && (
+                    <button
+                      className="btn btn-quiet btn-small result-more"
+                      type="button"
+                      onClick={() => setLimit((current) => current + RESULTS_STEP)}
+                    >
+                      Ver más resultados ({filtered.length - visible.length})
+                    </button>
+                  )}
+                </>
+              )}
+
+              <p className="picker-divider">
+                <span>
+                  {searching
+                    ? 'O elige el tipo de equipo'
+                    : 'Elige el tipo de equipo'}
+                </span>
+              </p>
+
+              <div className="category-grid">
+                {DEVICE_CATEGORY_META.map((item) => (
+                  <button
+                    className="category-option"
+                    key={item.id}
+                    type="button"
+                    onClick={() => pickCategory(item.id)}
+                    disabled={saving}
+                  >
+                    <span className="category-icon" aria-hidden="true">
+                      <Icon name={item.icon} size={25} />
+                    </span>
+                    <span className="category-copy">
+                      <span className="category-label">{item.label}</span>
+                      <span className="category-hint">{item.hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {catalog.source === 'local' && (
+                <p className="hint">
+                  Catálogo guardado en el dispositivo (sin conexión). Se
+                  actualizará la próxima vez que abras la app con internet.
+                </p>
+              )}
             </div>
           )}
 
-          {catalog && category && (
+          {catalog && category && categoryMeta && (
             <div className="device-picker-step">
               <button
                 className="inline-link back-link"
                 type="button"
-                onClick={() => {
-                  setCategory(null);
-                  setQuery('');
-                }}
+                onClick={clearCategory}
               >
-                ← Cambiar categoría
+                ← Cambiar tipo de equipo
               </button>
 
+              <p className="category-context">
+                <Icon name={categoryMeta.icon} size={18} />
+                <span>
+                  {categoryMeta.hint}. Por ejemplo:{' '}
+                  {categoryMeta.examples.join(', ')}.
+                </span>
+              </p>
+
               <label className="field">
-                <span>Buscar modelo</span>
+                <span>Buscar {categoryMeta.label.toLowerCase()}</span>
                 <input
                   type="search"
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={
-                    currentCategory
-                      ? `Buscar en ${currentCategory.label.toLowerCase()}…`
-                      : 'Buscar modelo…'
-                  }
+                  onChange={(event) => updateQuery(event.target.value)}
+                  placeholder={`Ej. ${categoryMeta.examples[0]}`}
                   autoComplete="off"
                 />
               </label>
 
+              {brands.length > 1 && (
+                <div
+                  className="brand-chips"
+                  role="group"
+                  aria-label="Filtrar por marca"
+                >
+                  <button
+                    className={`brand-chip${brand === null ? ' is-active' : ''}`}
+                    type="button"
+                    onClick={() => setBrand(null)}
+                  >
+                    Todas
+                  </button>
+                  {brands.map((item) => (
+                    <button
+                      className={`brand-chip${brand === item.brand ? ' is-active' : ''}`}
+                      key={item.brand}
+                      type="button"
+                      onClick={() =>
+                        setBrand(brand === item.brand ? null : item.brand)
+                      }
+                    >
+                      {item.brand}
+                      <span className="brand-count">{item.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <p className="hint" role="status">
-                {results.length}{' '}
-                {results.length === 1 ? 'modelo' : 'modelos'} en{' '}
-                {currentCategory?.label.toLowerCase() ?? 'la categoría'}.
+                {filtered.length}{' '}
+                {filtered.length === 1 ? 'modelo' : 'modelos'}
+                {brand ? ` de ${brand}` : ''} en{' '}
+                {categoryMeta.label.toLowerCase()}.
               </p>
 
-              {results.length > 0 ? (
+              {visible.length > 0 ? (
                 <ul className="preset-list">
-                  {results.map((preset) => (
-                    <li key={preset.id}>
-                      <button
-                        className="preset-option"
-                        type="button"
-                        onClick={() => void handlePresetSelect(preset)}
+                  {visible.map((item) => (
+                    <li key={item.id}>
+                      <DeviceRow
+                        device={item}
                         disabled={saving}
-                      >
-                        <span className="preset-copy">
-                          <span className="preset-name">
-                            {catalog.presetName(preset)}
-                            {preset.popular && (
-                              <span className="popular-pill">Popular</span>
-                            )}
-                          </span>
-                          <span className="preset-specs">
-                            {NUMBER_FORMAT.format(preset.batteryWh)} Wh ·{' '}
-                            {NUMBER_FORMAT.format(preset.chargeWatts)} W
-                          </span>
-                        </span>
-                        <Icon name="arrow-right" size={19} />
-                      </button>
+                        onSelect={handleDeviceSelect}
+                      />
                     </li>
                   ))}
                 </ul>
               ) : (
                 <p className="empty-list-copy">
-                  No hay coincidencias. Prueba otro nombre o usa «No sé».
+                  No hay coincidencias{brand ? ` de ${brand}` : ''} en{' '}
+                  {categoryMeta.label.toLowerCase()}.{' '}
+                  {brand && (
+                    <button
+                      className="inline-link"
+                      type="button"
+                      onClick={() => setBrand(null)}
+                    >
+                      Quitar filtro de marca
+                    </button>
+                  )}
                 </p>
               )}
 
-              {unknownPreset && (
+              {visible.length < filtered.length && (
+                <button
+                  className="btn btn-quiet btn-small result-more"
+                  type="button"
+                  onClick={() => setLimit((current) => current + RESULTS_STEP)}
+                >
+                  Ver más modelos ({filtered.length - visible.length})
+                </button>
+              )}
+
+              {unknownDevice && (
                 <button
                   className="preset-option preset-unknown"
                   type="button"
-                  onClick={() => void handlePresetSelect(unknownPreset)}
+                  onClick={() => void handleDeviceSelect(unknownDevice)}
                   disabled={saving}
                 >
+                  <span className="category-icon category-icon-small" aria-hidden="true">
+                    <Icon name="check" size={18} />
+                  </span>
                   <span className="preset-copy">
-                    <span className="preset-name">No sé</span>
+                    <span className="preset-name">No sé cuál es</span>
                     <span className="preset-specs">
                       Valores conservadores ·{' '}
-                      {NUMBER_FORMAT.format(unknownPreset.batteryWh)} Wh ·{' '}
-                      {NUMBER_FORMAT.format(unknownPreset.chargeWatts)} W
+                      {NUMBER_FORMAT.format(unknownDevice.batteryWh)} Wh ·{' '}
+                      {NUMBER_FORMAT.format(unknownDevice.chargeWatts)} W
                     </span>
                   </span>
                   <Icon name="arrow-right" size={19} />
@@ -708,11 +939,7 @@ export function DevicesPage() {
           <ul className="device-list">
             {devices.map((device) => {
               const active = settings.activeDeviceId === device.id;
-              const preset = catalog?.getPresetById(device.presetId ?? '');
-              const conservative =
-                preset !== undefined &&
-                catalog?.isUnknownPresetId(device.presetId) === true &&
-                matchesPreset(device, preset);
+              const conservative = isConservativeDevice(device);
 
               return (
                 <li className="device-card" key={device.id}>

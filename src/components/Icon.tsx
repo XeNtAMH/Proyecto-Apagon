@@ -22,6 +22,9 @@ export type IconName =
   | 'tablet'
   | 'fan'
   | 'lamp'
+  | 'radio'
+  | 'medical'
+  | 'tool'
   | 'wifi'
   | 'wifi-off'
   | 'pin'
@@ -139,6 +142,25 @@ const ICONS: Record<IconName, ReactNode> = {
     <>
       <path d="M9 3h6l3 8H6l3-8Z" />
       <path d="M12 11v7M8.5 21h7" />
+    </>
+  ),
+  radio: (
+    <>
+      <rect x="3" y="9" width="18" height="11" rx="2" />
+      <path d="M7 9V6l9-3" />
+      <circle cx="8" cy="14.5" r="2" />
+      <path d="M14 13h4M14 16.5h4" />
+    </>
+  ),
+  medical: (
+    <>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="4" />
+      <path d="M12 8v8M8 12h8" />
+    </>
+  ),
+  tool: (
+    <>
+      <path d="M15.4 3a5.6 5.6 0 0 0-4.7 8.6L3 19.3V21h1.7l7.7-7.7A5.6 5.6 0 0 0 20.5 8l-3 3-2.5-2.5 3-3A5.6 5.6 0 0 0 15.4 3Z" />
     </>
   ),
   wifi: (

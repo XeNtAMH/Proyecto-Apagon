@@ -1,9 +1,9 @@
 /**
- * Catálogo de dispositivos para el flujo de selección.
+ * Catálogo anterior de 40 presets, conservado solo como referencia.
  *
- * Este módulo se carga con `import()` dinámico desde `DevicesPage`: no forma
- * parte del JS inicial. Los valores son orientativos y se copian al guardar el
- * dispositivo, de modo que editar el catálogo nunca cambia datos ya guardados.
+ * @deprecated La interfaz ya no importa este módulo: usa el catálogo del
+ * pipeline (`public/data/devices.json` + `src/lib/deviceCatalog.ts`) con la
+ * búsqueda de `src/lib/deviceSearch.ts`. No añadir equipos nuevos aquí.
  *
  * `batteryWh` es la capacidad nominal de la batería y `chargeWatts` la potencia
  * de entrada que suele aceptar el equipo.

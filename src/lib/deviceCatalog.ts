@@ -173,6 +173,36 @@ export async function fetchDeviceCatalog(
   }
 }
 
+export interface LoadedDeviceCatalog {
+  devices: CatalogDevice[];
+  /** `remote` si vino de `public/data/devices.json`; `local` si es el respaldo. */
+  source: 'remote' | 'local';
+  updatedAt: string;
+}
+
+/**
+ * Catálogo listo para pintar: intenta la descarga y, si falla o no hay red,
+ * usa el respaldo que viaja en el bundle. Nunca lanza: la pantalla siempre
+ * tiene equipos que mostrar, incluso en el primer arranque sin conexión.
+ */
+export async function loadDeviceCatalog(): Promise<LoadedDeviceCatalog> {
+  try {
+    const file = await fetchDeviceCatalog();
+    const devices = expandCatalog(file);
+    if (devices.length === 0) {
+      throw new Error('El catálogo descargado no tiene equipos válidos.');
+    }
+    return { devices, source: 'remote', updatedAt: file.updatedAt };
+  } catch {
+    const file = getFallbackCatalog();
+    return {
+      devices: expandCatalog(file),
+      source: 'local',
+      updatedAt: file.updatedAt,
+    };
+  }
+}
+
 export function getFallbackCatalog(): DeviceCatalogFile {
   return FALLBACK_DEVICES as unknown as DeviceCatalogFile;
 }

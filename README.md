@@ -67,7 +67,8 @@ sin conexión desde DevTools > Network > Offline.
 | `npm run typecheck` | Comprueba la app y el Service Worker con TypeScript. |
 | `npm test` | Ejecuta los tests una vez. |
 | `npm run test:watch` | Ejecuta Vitest en modo interactivo. |
-| `npm run build` | Typecheck y build de producción con la PWA. |
+| `npm run build` | Typecheck y build de producción con la PWA (regenera antes el índice geográfico). |
+| `npm run catalog:build` | Regenera `public/data/devices.json` y el respaldo desde `catalog/raw`. |
 | `npm run preview` | Sirve el contenido de `dist/` para probar la PWA. |
 
 ## Cómo se interpretan los horarios
@@ -155,19 +156,36 @@ por el usuario sí se pueden eliminar.
 
 ## Dispositivos
 
-Añadir un dispositivo son dos pasos: primero se elige la categoría y después el
-modelo, con buscador y una opción «No sé» por categoría.
+Añadir un dispositivo empieza por **buscar**, no por saber cómo se llama el
+equipo. La pantalla está pensada para quien no distingue un «power bank» de un
+«SAI»:
 
-- El catálogo (`src/data/devicePresets.ts`) se carga bajo demanda en un chunk
-  aparte y no entra en el JS inicial.
+- Un buscador global que acepta marca y modelo («Samsung A03»), el nombre de
+  todos los días («celular», «batería», «abanico», «bombillo», «no break»,
+  «bocina»), plurales, tildes y números con o sin separador de miles («20000»
+  encuentra «20.000 mAh»). Los resultados se agrupan por tipo de equipo.
+- Debajo del buscador están los 12 tipos con una explicación en palabras llanas
+  y ejemplos («Abanico · Ventilador recargable o de camping»). Es el camino para
+  quien no sabe qué es su equipo: no hay que adivinar la categoría.
+- Dentro de un tipo hay filtro por marca y la opción «No sé cuál es», que usa
+  valores conservadores y avisa de que son estimados.
+- El catálogo son 1.003 equipos en `public/data/devices.json`, generado desde
+  `catalog/raw` con `npm run catalog:build`. Se carga bajo demanda en un chunk
+  aparte (`src/lib/deviceCatalog.ts`), nunca en el JS inicial.
+- Sin conexión, o si la descarga falla, se usa `src/data/fallbackDevices.ts`,
+  que viaja en el bundle: la lista nunca queda vacía en el primer arranque.
 - Al guardar se copian capacidad, potencia y eficiencia al dispositivo, junto
   con `presetId` como metadato de origen. Cambiar el catálogo no altera equipos
   ya guardados.
-- «No sé» usa valores conservadores y la app avisa de que son estimados.
 - Los ajustes técnicos (capacidad en mAh/Wh, cargador y eficiencia) están en
   «Ajustes avanzados», cerrado por defecto tras añadir un modelo.
-- iPhone 14 se puede añadir en tres toques: Añadir dispositivo → Teléfono →
-  iPhone 14.
+- iPhone 14 se puede añadir en tres toques: Añadir dispositivo → buscar
+  «iPhone 14» → tocar el resultado.
+
+La búsqueda vive en `src/lib/deviceSearch.ts` (funciones puras, con tests) y los
+textos de cada tipo en `src/lib/deviceCategories.ts`. `src/data/devicePresets.ts`
+es el catálogo anterior de 40 presets: ya no lo usa la interfaz y se conserva
+solo como referencia.
 
 ## Mi circuito y ubicación
 
@@ -222,17 +240,22 @@ pestaña abierta. Es una implementación local **best-effort**:
 ## Estructura del proyecto
 
 ```text
+catalog/
+  raw/                   Equipos de origen (JSON por familia)
+  build.mjs              Genera public/data/devices.json y el respaldo
 public/
   favicon.svg
+  data/devices.json      Catálogo de 1.003 equipos (columnas comprimidas)
   geo/                   Índice de zonas y GeoJSON opcionales por provincia
   icons/                 Iconos normales y maskable de la PWA
   schedules.json         Datos oficiales de ejemplo
 scripts/                 Generador del índice geográfico
 src/
   components/            Iconos SVG y navegación inferior
-  data/                  Catálogo de dispositivos y respaldo de horarios
+  data/                  Respaldo de horarios y respaldo del catálogo
   hooks/                 Tema, ruta, conexión, instalación y avisos
-  lib/                   Horarios, fechas, IDB, validación, API, geo y backups
+  lib/                   Horarios, fechas, IDB, validación, API, geo, backups,
+                         catálogo de equipos y buscador del catálogo
   pages/                 Inicio, Circuito, Mi circuito, Dispositivos y Ajustes
   store/                 Estado global con Zustand
   App.tsx                Shell, hidratación y navegación
@@ -250,15 +273,24 @@ tsconfig.sw.json
 ## Verificación realizada
 
 - `npm run typecheck`: correcto para la app y el Service Worker.
-- `npm test`: 59/59 tests (25 del motor de horarios, 7 del catálogo, 11 del
-  índice geográfico, 10 de geometría y 6 del estado de pestañas).
+- `npm test`: 73/73 tests (25 del motor de horarios, 18 del buscador de equipos,
+  11 de la búsqueda de circuitos, 10 de geometría, 7 del catálogo anterior y 6
+  del estado de pestañas).
 - `npm run build`: correcto.
-- JavaScript inicial: 193.19 kB minificado → **62.53 kB gzip**, por debajo del
+- JavaScript inicial: 193.70 kB minificado → **62.62 kB gzip**, por debajo del
   límite de 90 kB. Leaflet no forma parte del bundle inicial.
-- Chunks bajo demanda: Leaflet 149.90 kB → **43.48 kB gzip** (CSS 6.46 kB gzip),
-  Mi circuito 4.15 kB gzip, Dispositivos 4.26 kB gzip, catálogo 2.02 kB gzip,
-  Circuito 3.42 kB gzip y Ajustes 3.48 kB gzip. Leaflet y su CSS quedan fuera
-  del precache; el resto sí se precachea (30 entradas, 409.95 KiB).
+- Chunks bajo demanda: Leaflet 149.90 kB → **43.41 kB gzip** (CSS 6.46 kB gzip),
+  catálogo de equipos 97.66 kB → **16.18 kB gzip**, Dispositivos 22.15 kB →
+  7.26 kB gzip, Mi circuito 4.36 kB gzip, Ajustes 3.50 kB gzip y Circuito
+  3.42 kB gzip. Leaflet y su CSS quedan fuera del precache; el resto sí se
+  precachea (30 entradas, 510.81 KiB).
+- Catálogo de equipos: 1.003 equipos en `public/data/devices.json` (~96 kB) y el
+  mismo contenido como respaldo tipado en `src/data/fallbackDevices.ts`. El JSON
+  no se precachea: lo cachea el Service Worker con `StaleWhileRevalidate` al
+  abrirlo, y el respaldo del bundle cubre el primer arranque sin red.
+- Buscador de equipos: probado con marca y modelo, nombres coloquiales
+  («celular», «abanico», «bombillo», «no break», «bocina»), plurales, tildes y
+  «20000» frente a «20.000 mAh».
 - Índice geográfico: 17 entradas (16 provincias + «Sin provincia»), 3 zonas, sin
   IDs duplicados. Pesa 2.31 kB (557 B gzip), muy por debajo del límite de 40 kB.
 - `public/geo/circuits-points.json` contiene 6.855 puntos (~792 kB). No entra en
