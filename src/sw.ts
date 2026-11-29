@@ -36,7 +36,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// El JSON de horarios usa SWR; el shell y las rutas no reciben precache manual.
+// Los catálogos JSON oficiales usan SWR; el shell y las rutas no reciben precache manual.
 registerRoute(
   ({ url }) =>
     url.origin === self.location.origin &&
@@ -65,6 +65,23 @@ registerRoute(
       new ExpirationPlugin({
         maxEntries: 1,
         maxAgeSeconds: 30 * 24 * 60 * 60,
+      }),
+    ],
+  }),
+);
+
+// El catálogo de dispositivos (hasta 1003 equipos) se sirve desde caché y se
+// refresca en segundo plano para no bloquear el arranque.
+registerRoute(
+  ({ url }) =>
+    url.origin === self.location.origin &&
+    url.pathname.endsWith('/data/devices.json'),
+  new StaleWhileRevalidate({
+    cacheName: 'device-catalog',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 2,
+        maxAgeSeconds: 7 * 24 * 60 * 60,
       }),
     ],
   }),
