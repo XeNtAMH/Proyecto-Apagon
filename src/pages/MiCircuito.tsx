@@ -1,17 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 import {
   findClosestCircuit,
   prefetchCircuitPoints,
 } from '../lib/circuitLookup';
-import {
-  fetchCircuitsIndex,
-  type CircuitProvince,
-  type CircuitsIndex,
-} from '../lib/geo';
 import { useAppStore } from '../store/useAppStore';
 
-type Flow = 'elegir' | 'mapa' | 'lista';
+type Flow = 'elegir' | 'mapa';
 type Feedback = { type: 'success' | 'error'; message: string };
 type MapPhase = 'loading' | 'ready' | 'error';
 type LookupPhase = 'idle' | 'searching' | 'found' | 'error';
@@ -24,11 +19,11 @@ interface Candidate {
 }
 
 const TOO_FAR_MESSAGE =
-  'No pudimos encontrar un circuito cerca. Usa la lista manual.';
+  'No pudimos encontrar un circuito cerca. Acerca el mapa y toca de nuevo en tu zona.';
 const LOOKUP_ERROR_MESSAGE =
-  'No pudimos cargar los circuitos cercanos. Usa la lista manual.';
+  'No pudimos cargar los circuitos cercanos. Revisa tu conexión e inténtalo de nuevo.';
 const GEOLOCATION_ERROR_MESSAGE =
-  'No pudimos obtener tu ubicación. Usa la lista manual.';
+  'No pudimos obtener tu ubicación. Toca el mapa para elegir tu zona manualmente.';
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error
@@ -57,14 +52,6 @@ export function MiCircuitoPage() {
   );
 
   const [flow, setFlow] = useState<Flow>('elegir');
-
-  const [index, setIndex] = useState<CircuitsIndex | null>(null);
-  const [loadingList, setLoadingList] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  const [provinceId, setProvinceId] = useState('');
-  const [municipalityId, setMunicipalityId] = useState('');
   const [candidate, setCandidate] = useState<Candidate | null>(null);
 
   const [mapPhase, setMapPhase] = useState<MapPhase>('loading');
@@ -90,61 +77,6 @@ export function MiCircuitoPage() {
     [],
   );
 
-  // El índice de la lista manual solo se descarga al abrir esa opción.
-  useEffect(() => {
-    if (flow !== 'lista') return;
-
-    let cancelled = false;
-    setLoadingList(true);
-    setListError(null);
-
-    fetchCircuitsIndex()
-      .then((nextIndex) => {
-        if (!cancelled) setIndex(nextIndex);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setListError(getErrorMessage(error));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingList(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [flow, attempt]);
-
-  const provinces = useMemo<CircuitProvince[]>(() => {
-    if (!index) return [];
-    return index.provinces.filter((province) =>
-      province.municipalities.some((municipality) => municipality.zones.length > 0),
-    );
-  }, [index]);
-
-  const province = provinces.find((item) => item.id === provinceId);
-
-  const municipalities = useMemo(
-    () =>
-      (province?.municipalities ?? []).filter(
-        (municipality) => municipality.zones.length > 0,
-      ),
-    [province],
-  );
-
-  const municipality = municipalities.find((item) => item.id === municipalityId);
-  const zones = municipality?.zones ?? [];
-
-  // Si solo hay una opción real, se elige sola para ahorrar pasos.
-  useEffect(() => {
-    if (flow !== 'lista' || !index || provinceId) return;
-    if (provinces.length === 1) setProvinceId(provinces[0].id);
-  }, [flow, index, provinceId, provinces]);
-
-  useEffect(() => {
-    if (flow !== 'lista' || !provinceId || municipalityId) return;
-    if (municipalities.length === 1) setMunicipalityId(municipalities[0].id);
-  }, [flow, provinceId, municipalityId, municipalities]);
-
   const resetSelection = () => {
     setCandidate(null);
     setMapNotice(null);
@@ -155,32 +87,6 @@ export function MiCircuitoPage() {
   const chooseFlow = (nextFlow: Flow) => {
     setFlow(nextFlow);
     resetSelection();
-  };
-
-  const handleProvinceChange = (id: string) => {
-    setProvinceId(id);
-    setMunicipalityId('');
-    resetSelection();
-  };
-
-  const handleMunicipalityChange = (id: string) => {
-    setMunicipalityId(id);
-    resetSelection();
-  };
-
-  const handleZoneChange = (id: string) => {
-    const zone = zones.find((item) => item.id === id) ?? null;
-    setCandidate(
-      zone
-        ? {
-            circuitId: zone.circuitId,
-            name: zone.name,
-            municipality: municipality?.name ?? null,
-            distanceMeters: null,
-          }
-        : null,
-    );
-    setFeedback(null);
   };
 
   const handleSave = async () => {
@@ -395,13 +301,23 @@ export function MiCircuitoPage() {
           >
             Buscar en el mapa
           </button>
-          <button
-            className="btn btn-quiet"
-            type="button"
-            onClick={() => chooseFlow('lista')}
-          >
-            Elegir por lista
-          </button>
+
+          <aside className="mi-help" aria-labelledby="mi-help-title">
+            <h2 id="mi-help-title">¿Qué puedes hacer aquí?</h2>
+            <ol className="mi-help-steps">
+              <li>
+                Toca en el mapa el lugar donde vives o usa tu ubicación actual.
+              </li>
+              <li>
+                La app buscará el circuito más cercano y te mostrará su nombre
+                y la distancia.
+              </li>
+              <li>
+                Guárdalo para consultar sus horarios de apagón y planificar tus
+                ventanas con luz.
+              </li>
+            </ol>
+          </aside>
         </div>
       ) : (
         <button
@@ -409,7 +325,7 @@ export function MiCircuitoPage() {
           type="button"
           onClick={() => chooseFlow('elegir')}
         >
-          ← Cambiar forma de elegir
+          ← Volver
         </button>
       )}
 
@@ -440,7 +356,8 @@ export function MiCircuitoPage() {
 
           {mapPhase === 'error' && (
             <p className="mi-banner" role="alert">
-              El mapa no se pudo cargar. Intenta con la lista.
+              El mapa no se pudo cargar. Revisa tu conexión e inténtalo de
+              nuevo.
             </p>
           )}
 
@@ -455,89 +372,6 @@ export function MiCircuitoPage() {
               {mapNotice}
             </p>
           )}
-        </section>
-      )}
-
-      {flow === 'lista' && (
-        <section className="mi-flow" aria-label="Elegir el circuito por lista">
-          {listError && (
-            <div className="inline-message error" role="alert">
-              <p>{listError}</p>
-              <button
-                className="btn btn-quiet btn-small"
-                type="button"
-                onClick={() => setAttempt((value) => value + 1)}
-              >
-                Reintentar
-              </button>
-            </div>
-          )}
-
-          {loadingList ? (
-            <p className="mi-status" role="status">
-              Cargando provincias y zonas…
-            </p>
-          ) : index ? (
-            <>
-              <label className="field mi-field">
-                <span>Provincia</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) =>
-                    handleProvinceChange(event.target.value)
-                  }
-                  disabled={provinces.length === 0}
-                >
-                  <option value="">Elige tu provincia</option>
-                  {provinces.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field mi-field">
-                <span>Municipio</span>
-                <select
-                  value={municipalityId}
-                  onChange={(event) =>
-                    handleMunicipalityChange(event.target.value)
-                  }
-                  disabled={!provinceId}
-                >
-                  <option value="">Elige tu municipio</option>
-                  {municipalities.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field mi-field">
-                <span>Zona (Circuito)</span>
-                <select
-                  value={candidate?.circuitId ?? ''}
-                  onChange={(event) => handleZoneChange(event.target.value)}
-                  disabled={!municipalityId}
-                >
-                  <option value="">Elige tu zona</option>
-                  {zones.map((zone) => (
-                    <option key={zone.id} value={zone.id}>
-                      {zone.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {provinces.length === 0 && (
-                <p className="mi-banner">
-                  Todavía no hay circuitos publicados.
-                </p>
-              )}
-            </>
-          ) : null}
         </section>
       )}
 

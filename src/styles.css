@@ -1896,12 +1896,41 @@ svg {
 
 .mi-choice {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
 .mi-choice .btn {
   min-height: 56px;
+}
+
+.mi-help {
+  display: grid;
+  gap: 10px;
+  padding: clamp(16px, 2.5vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.mi-help h2 {
+  font-size: 1.0625rem;
+}
+
+.mi-help-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.mi-help-steps li::marker {
+  color: var(--primary-strong);
+  font-weight: 700;
 }
 
 .mi-back {
@@ -2009,11 +2038,6 @@ svg {
   gap: 8px;
   color: var(--text-muted);
   font-size: 0.9375rem;
-}
-
-.mi-field {
-  width: 100%;
-  max-width: 560px;
 }
 
 .mi-banner {
