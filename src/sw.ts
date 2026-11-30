@@ -2,7 +2,7 @@
 import { ExpirationPlugin } from 'workbox-expiration';
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { StaleWhileRevalidate } from 'workbox-strategies';
+import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
 import {
   isOutageNotificationPayload,
   type OutageNotificationPayload,
@@ -52,6 +52,26 @@ registerRoute(
   }),
 );
 
+// Los puntos de circuitos se descargan al abrir el mapa o pulsar «Usar mi
+// ubicación» y quedan en caché para siguientes usos sin conexión. No se
+// precachean porque pesan ~800 kB.
+registerRoute(
+  ({ url }) =>
+    url.origin === self.location.origin &&
+    url.pathname.endsWith('/geo/circuits-points.json'),
+  new CacheFirst({
+    cacheName: 'geo-circuit-points',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 1,
+        maxAgeSeconds: 30 * 24 * 60 * 60,
+      }),
+    ],
+  }),
+);
+
+// El catálogo de dispositivos (hasta 1003 equipos) se sirve desde caché y se
+// refresca en segundo plano para no bloquear el arranque.
 registerRoute(
   ({ url }) =>
     url.origin === self.location.origin &&

@@ -77,7 +77,6 @@ export function CircuitPage() {
     (circuit) => circuit.id === settings.selectedCircuitId,
   );
 
-  const [draftName, setDraftName] = useState('');
   const [draftSchedule, setDraftSchedule] = useState<CircuitSchedule>(() =>
     createEmptyWeeklySchedule(),
   );
@@ -87,7 +86,6 @@ export function CircuitPage() {
 
   useEffect(() => {
     if (!selectedCircuit) return;
-    setDraftName(selectedCircuit.name);
     setDraftSchedule(cloneSchedule(selectedCircuit.schedule));
     setDirty(false);
     // No se limpia el feedback: puede contener el aviso de circuito creado.
@@ -261,19 +259,6 @@ export function CircuitPage() {
   const handleSave = async () => {
     if (!selectedCircuit) return;
 
-    const name = draftName.trim();
-    if (!name) {
-      setFeedback({ type: 'error', message: 'El circuito necesita un nombre.' });
-      return;
-    }
-    if (name.length > 120) {
-      setFeedback({
-        type: 'error',
-        message: 'El nombre no puede superar los 120 caracteres.',
-      });
-      return;
-    }
-
     let schedule: CircuitSchedule;
 
     if (Array.isArray(draftSchedule)) {
@@ -336,11 +321,9 @@ export function CircuitPage() {
     try {
       const savedCircuit = {
         ...selectedCircuit,
-        name,
         schedule,
       };
       await saveCircuit(savedCircuit);
-      setDraftName(name);
       setDraftSchedule(cloneSchedule(schedule));
       setDirty(false);
       setFeedback({
@@ -392,6 +375,17 @@ export function CircuitPage() {
           teléfono y funciona sin internet.
         </p>
       </header>
+
+      <a className="notice-card" href="#/mi-circuito">
+        <span className="notice-icon">
+          <Icon name="pin" size={22} />
+        </span>
+        <span className="notice-copy">
+          <strong>¿No sabes cuál es tu circuito?</strong>
+          <span>Búscalo en el mapa.</span>
+        </span>
+        <Icon name="arrow-right" size={20} />
+      </a>
 
       {!selectedCircuit ? (
         <section className="empty-card">
@@ -489,20 +483,6 @@ export function CircuitPage() {
                 </button>
               </div>
             </div>
-
-            <label className="field">
-              <span>Nombre del circuito</span>
-              <input
-                type="text"
-                value={draftName}
-                maxLength={120}
-                onChange={(event) => {
-                  setDraftName(event.target.value);
-                  markDirty();
-                }}
-                placeholder="Ej. Centro · C-01"
-              />
-            </label>
 
             <p className="hint">
               Cada intervalo representa una ventana CON LUZ. Un horario como
