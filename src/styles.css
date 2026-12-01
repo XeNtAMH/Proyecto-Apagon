@@ -848,6 +848,17 @@ svg {
   background-image: linear-gradient(135deg, #1e293b, #0f172a 70%);
 }
 
+.status-unknown {
+  border-color: rgba(148, 163, 184, 0.45);
+  background-color: #334155;
+  background-image: linear-gradient(135deg, #475569, #334155 72%);
+}
+
+.status-unknown .status-icon {
+  background: rgba(250, 204, 21, 0.18);
+  color: #fde68a;
+}
+
 .status-icon {
   display: grid;
   place-items: center;
@@ -888,6 +899,22 @@ svg {
   font-size: 0.875rem;
   line-height: 1.45;
   opacity: 0.85;
+}
+
+.status-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: #ffffff;
+  font-size: 0.9375rem;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.status-link:hover {
+  color: #fde68a;
 }
 
 .hero-card {
@@ -1328,6 +1355,13 @@ svg {
   justify-content: space-between;
   gap: 12px;
   padding-top: 4px;
+}
+
+.editor-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
 .dirty-note {
@@ -1872,6 +1906,35 @@ svg {
   gap: 12px;
 }
 
+.exact-alarm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border);
+  border-radius: 12px;
+  background: var(--warning-soft);
+}
+
+.exact-alarm-row .hint {
+  margin: 0;
+  color: var(--text-main);
+}
+
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.error-boundary p {
+  max-width: 52ch;
+}
+
 /* --------------------------------------------------------------------------
    Mi circuito / mapa
    -------------------------------------------------------------------------- */
@@ -2097,6 +2160,69 @@ svg {
   min-height: 50px;
   margin-top: 6px;
   padding-inline: 1.4rem;
+}
+
+.mi-search-title {
+  font-size: 1.125rem;
+}
+
+.mi-search-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.mi-search-results {
+  display: grid;
+  gap: 8px;
+  max-height: 420px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.mi-search-result {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mi-search-result strong {
+  font-size: 1rem;
+}
+
+.mi-search-result span {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.mi-search-result:hover {
+  border-color: var(--primary);
+}
+
+.mi-search-result.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.mi-data-note {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.mi-data-note a {
+  color: inherit;
+  text-decoration: underline;
 }
 
 /* --------------------------------------------------------------------------

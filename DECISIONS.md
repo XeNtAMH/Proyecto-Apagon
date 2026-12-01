@@ -218,21 +218,22 @@ modelo. El presupuesto de JS inicial se fija en 90 kB gzip.
 **Decisión:** `public/geo/circuits-points.json` contiene ~6.855 puntos con
 `lat`, `lng`, `circuitId`, `circuitName` y `municipality`. La app busca el más
 cercano con la fórmula de Haversine en `src/lib/circuitLookup.ts` (sin
-dependencias) y acepta el resultado solo si está a 5 km o menos. El fetch es
-perezoso: se dispara al abrir la opción del mapa o pulsar «Usar mi ubicación»,
-nunca en el arranque, y se guarda en una caché en memoria.
+dependencias) y acepta el resultado solo si está a **15 km o menos**. El fetch
+es perezoso: se dispara al abrir el mapa, el buscador o pulsar «Usar mi
+ubicación», nunca en el arranque, y se guarda en una caché en memoria. El
+buscador por nombre o municipio (`src/lib/circuitSearch.ts`) es el camino
+principal sin conexión y la alternativa accesible al mapa.
 
 **Motivo:** es más robusto y barato que mantener polígonos por provincia: los
 puntos ya existen, funcionan en todo el país y un cálculo Haversine sobre 6.855
 entradas es instantáneo en gama baja. No se inventan geometrías.
 
-**Consecuencia:** `public/geo/circuits-index.json` sigue generándose a partir de
-`public/schedules.json` para la lista manual. Las páginas usan Leaflet solo en
-su chunk lazy. El JSON de puntos no se precachea (pesa ~800 kB); el Service
-Worker lo guarda con `CacheFirst` la primera vez que se usa, así que la segunda
-búsqueda funciona sin conexión. Si el `circuitId` encontrado no existe todavía
-en los horarios oficiales, se crea un registro local sin ventanas de luz para
-no perder la elección; se puede completar a mano.
+**Consecuencia:** las páginas usan Leaflet solo en su chunk lazy. El JSON de
+puntos no se precachea (pesa ~800 kB); el Service Worker lo guarda con
+`CacheFirst` la primera vez que se usa, así que la segunda búsqueda funciona sin
+conexión. Si el `circuitId` encontrado no existe todavía en los horarios, se
+crea un registro `placeholder` sin ventanas de luz, que Inicio muestra como
+**SIN DATOS** y que los datos futuros pueden reemplazar automáticamente.
 
 ## Futuro (no implementado)
 

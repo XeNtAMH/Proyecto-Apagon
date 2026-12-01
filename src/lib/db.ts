@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Circuit, Device, UserSettings } from '../types';
 
 interface RotationDB extends DBSchema {
@@ -24,6 +24,7 @@ const DB_NAME = 'rotacion-circuitos';
 const DB_VERSION = 1;
 const SETTINGS_KEY = 'user-settings';
 const LAST_UPDATE_KEY = 'last-schedule-update';
+const DEMO_KEY = 'schedules-are-demo';
 
 let dbPromise: Promise<IDBPDatabase<RotationDB>> | null = null;
 
@@ -88,16 +89,6 @@ export async function putDevice(device: Device): Promise<void> {
   await (await getDb()).put('devices', device);
 }
 
-export async function replaceDevices(devices: Device[]): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction('devices', 'readwrite');
-  await tx.store.clear();
-  await Promise.all([
-    ...devices.map((device) => tx.store.put(device)),
-    tx.done,
-  ]);
-}
-
 export async function deleteDeviceRecord(id: string): Promise<void> {
   await (await getDb()).delete('devices', id);
 }
@@ -118,4 +109,63 @@ export async function getLastScheduleUpdate(): Promise<string | undefined> {
 
 export async function setLastScheduleUpdate(value: string): Promise<void> {
   await (await getDb()).put('meta', value, LAST_UPDATE_KEY);
+}
+
+export async function getStoredSchedulesAreDemo(): Promise<boolean | undefined> {
+  const value = await (await getDb()).get('meta', DEMO_KEY);
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return undefined;
+}
+
+export async function setStoredSchedulesAreDemo(value: boolean): Promise<void> {
+  await (await getDb()).put(
+    'meta',
+    value ? 'true' : 'false',
+    DEMO_KEY,
+  );
+}
+
+/**
+ * Reemplaza circuitos, dispositivos, ajustes y metadatos en una única
+ * transacción. Si algo falla, IndexedDB revierte todo el lote.
+ */
+export async function replaceAllData(data: {
+  circuits: Circuit[];
+  devices: Device[];
+  settings: UserSettings;
+  lastScheduleUpdate: string | null;
+}): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(
+    ['circuits', 'devices', 'settings', 'meta'],
+    'readwrite',
+  );
+  const circuits = tx.objectStore('circuits');
+  const devices = tx.objectStore('devices');
+  const settings = tx.objectStore('settings');
+  const meta = tx.objectStore('meta');
+
+  await circuits.clear();
+  await devices.clear();
+
+  await Promise.all([
+    ...data.circuits.map((circuit) => circuits.put(circuit)),
+    ...data.devices.map((device) => devices.put(device)),
+    settings.put(data.settings, SETTINGS_KEY),
+    data.lastScheduleUpdate
+      ? meta.put(data.lastScheduleUpdate, LAST_UPDATE_KEY)
+      : meta.delete(LAST_UPDATE_KEY),
+    tx.done,
+  ]);
+}
+
+/** Borra por completo la base local. Se usa desde el error boundary. */
+export async function resetDatabase(): Promise<void> {
+  if (dbPromise) {
+    const db = await dbPromise.catch(() => null);
+    db?.close();
+    dbPromise = null;
+  }
+  await deleteDB(DB_NAME);
 }

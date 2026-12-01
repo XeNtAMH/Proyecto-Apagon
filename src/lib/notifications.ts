@@ -3,9 +3,15 @@ import type {
   OutageNotificationPayload,
   ServiceWorkerMessage,
 } from './notificationTypes';
+import { MAX_NATIVE_OUTAGE_NOTIFICATIONS } from './constants';
 import { isNativeApp } from './native';
 
-export const NATIVE_OUTAGE_NOTIFICATION_ID = 1001;
+export const NATIVE_OUTAGE_NOTIFICATION_BASE_ID = 1001;
+
+const nativeNotificationIds = (): Array<{ id: number }> =>
+  Array.from({ length: MAX_NATIVE_OUTAGE_NOTIFICATIONS }, (_, index) => ({
+    id: NATIVE_OUTAGE_NOTIFICATION_BASE_ID + index,
+  }));
 
 function mapNativePermission(
   state: PermissionState,
@@ -60,35 +66,65 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.requestPermission();
 }
 
-export async function scheduleNativeOutageNotification(
-  payload: OutageNotificationPayload,
+/** Comprueba si Android permite alarmas exactas (Android 14+). */
+export async function checkExactAlarmPermission(): Promise<PermissionState | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const { LocalNotifications } = await import(
+      '@capacitor/local-notifications'
+    );
+    const status = await LocalNotifications.checkExactNotificationSetting();
+    return status.exact_alarm;
+  } catch {
+    return null;
+  }
+}
+
+/** Lleva al usuario a la pantalla del sistema para permitir alarmas exactas. */
+export async function requestExactAlarmPermission(): Promise<PermissionState | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const { LocalNotifications } = await import(
+      '@capacitor/local-notifications'
+    );
+    const status = await LocalNotifications.changeExactNotificationSetting();
+    return status.exact_alarm;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reemplaza la tanda de avisos encadenados. Se cancelan los IDs reservados
+ * antes de programar para no duplicar notificaciones tras cada apertura.
+ */
+export async function scheduleNativeOutageNotifications(
+  payloads: OutageNotificationPayload[],
 ): Promise<void> {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
 
-  await LocalNotifications.cancel({
-    notifications: [{ id: NATIVE_OUTAGE_NOTIFICATION_ID }],
-  });
+  await LocalNotifications.cancel({ notifications: nativeNotificationIds() });
 
-  await LocalNotifications.schedule({
-    notifications: [
-      {
-        id: NATIVE_OUTAGE_NOTIFICATION_ID,
-        title: payload.title,
-        body: payload.body,
-        schedule: {
-          at: new Date(payload.triggerAt),
-          allowWhileIdle: true,
-        },
+  const notifications = payloads
+    .slice(0, MAX_NATIVE_OUTAGE_NOTIFICATIONS)
+    .map((payload, index) => ({
+      id: NATIVE_OUTAGE_NOTIFICATION_BASE_ID + index,
+      title: payload.title,
+      body: payload.body,
+      schedule: {
+        at: new Date(payload.triggerAt),
+        allowWhileIdle: true,
       },
-    ],
-  });
+    }));
+
+  if (notifications.length === 0) return;
+
+  await LocalNotifications.schedule({ notifications });
 }
 
-export async function cancelNativeOutageNotification(): Promise<void> {
+export async function cancelNativeOutageNotifications(): Promise<void> {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
-  await LocalNotifications.cancel({
-    notifications: [{ id: NATIVE_OUTAGE_NOTIFICATION_ID }],
-  });
+  await LocalNotifications.cancel({ notifications: nativeNotificationIds() });
 }
 
 async function getActiveRegistration(): Promise<ServiceWorkerRegistration | null> {

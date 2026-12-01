@@ -72,6 +72,10 @@ export function CircuitPage() {
   const createCircuit = useAppStore((state) => state.createCircuit);
   const saveCircuit = useAppStore((state) => state.saveCircuit);
   const deleteCircuit = useAppStore((state) => state.deleteCircuit);
+  const restoreOfficialCircuit = useAppStore(
+    (state) => state.restoreOfficialCircuit,
+  );
+  const schedulesAreDemo = useAppStore((state) => state.schedulesAreDemo);
 
   const selectedCircuit = circuits.find(
     (circuit) => circuit.id === settings.selectedCircuitId,
@@ -89,8 +93,11 @@ export function CircuitPage() {
     setDraftSchedule(cloneSchedule(selectedCircuit.schedule));
     setDirty(false);
     // No se limpia el feedback: puede contener el aviso de circuito creado.
-    // Solo se reinicia al cambiar de circuito; los guardados actualizan el editor.
-  }, [selectedCircuit?.id]);
+  }, [
+    selectedCircuit?.id,
+    selectedCircuit?.updatedAt,
+    selectedCircuit?.source,
+  ]);
 
   const dateMode = Array.isArray(draftSchedule);
   const weeklySchedule = dateMode
@@ -323,14 +330,46 @@ export function CircuitPage() {
         ...selectedCircuit,
         schedule,
       };
+      const wasOfficial = selectedCircuit.source === 'official';
       await saveCircuit(savedCircuit);
       setDraftSchedule(cloneSchedule(schedule));
       setDirty(false);
       setFeedback({
         type: 'success',
-        message:
-          'Cambios guardados. El horario ya está disponible sin conexión.',
+        message: wasOfficial
+          ? 'Cambios guardados. Dejarás de recibir cambios oficiales de este circuito; puedes restaurarlos cuando quieras.'
+          : 'Cambios guardados. El horario ya está disponible sin conexión.',
       });
+    } catch (error) {
+      setFeedback({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestoreOfficial = async () => {
+    if (!selectedCircuit) return;
+    const confirmed = window.confirm(
+      'Se descartarán tus cambios y se restaurará el horario oficial guardado. ¿Continuar?',
+    );
+    if (!confirmed) return;
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const restored = await restoreOfficialCircuit(selectedCircuit.id);
+      setFeedback(
+        restored
+          ? {
+              type: 'success',
+              message: 'Horario oficial restaurado. Volverá a actualizarse.',
+            }
+          : {
+              type: 'error',
+              message:
+                'No hay una copia del horario oficial para este circuito.',
+            },
+      );
     } catch (error) {
       setFeedback({ type: 'error', message: getErrorMessage(error) });
     } finally {
@@ -422,7 +461,13 @@ export function CircuitPage() {
                 {circuits.map((circuit) => (
                   <option key={circuit.id} value={circuit.id}>
                     {circuit.name}
-                    {circuit.source === 'official' ? ' · oficial' : ''}
+                    {circuit.source === 'official'
+                      ? schedulesAreDemo
+                        ? ' · ejemplo'
+                        : ' · oficial'
+                      : circuit.source === 'placeholder'
+                        ? ' · sin horario'
+                        : ''}
                   </option>
                 ))}
               </select>
@@ -430,8 +475,14 @@ export function CircuitPage() {
             <div className="selector-actions">
               <p className="small-note">
                 {selectedCircuit.source === 'official'
-                  ? 'Datos de ejemplo. Al guardar se crea una copia personal.'
-                  : 'Horario personal guardado en este dispositivo.'}
+                  ? schedulesAreDemo
+                    ? 'Datos de ejemplo, no verificados. Al guardar se crea una copia personal.'
+                    : 'Datos oficiales. Al guardar se crea una copia personal.'
+                  : selectedCircuit.source === 'placeholder'
+                    ? 'Elegido en el mapa. Todavía no tiene horario: añade las horas con luz.'
+                    : selectedCircuit.officialSnapshot
+                      ? 'Horario personal. Puedes volver al horario oficial cuando quieras.'
+                      : 'Horario personal guardado en este dispositivo.'}
               </p>
               <button
                 className="btn btn-quiet btn-small"
@@ -687,18 +738,32 @@ export function CircuitPage() {
 
             <div className="editor-actions">
               {selectedCircuit.source !== 'official' ? (
-                <button
-                  className="btn btn-danger-ghost"
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={saving}
-                >
-                  <Icon name="trash" size={19} />
-                  Eliminar circuito
-                </button>
+                <div className="editor-secondary-actions">
+                  <button
+                    className="btn btn-danger-ghost"
+                    type="button"
+                    onClick={handleDelete}
+                    disabled={saving}
+                  >
+                    <Icon name="trash" size={19} />
+                    Eliminar circuito
+                  </button>
+                  {selectedCircuit.officialSnapshot && (
+                    <button
+                      className="btn btn-quiet btn-small"
+                      type="button"
+                      onClick={() => void handleRestoreOfficial()}
+                      disabled={saving}
+                    >
+                      Restaurar horario oficial
+                    </button>
+                  )}
+                </div>
               ) : (
                 <span className="small-note">
-                  Los datos oficiales se actualizan automáticamente.
+                  {schedulesAreDemo
+                    ? 'Datos de ejemplo: no se actualizan solos.'
+                    : 'Los datos oficiales se actualizan al abrir la app y cada 6 horas.'}
                 </span>
               )}
 

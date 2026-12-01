@@ -5,14 +5,18 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from 'react';
+import type { PermissionState } from '@capacitor/core';
 import { Icon, type IconName } from '../components/Icon';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { saveBackupFile } from '../lib/backupFile';
+import { MAX_LEAD_MINUTES, SCHEDULE_STALE_DAYS } from '../lib/constants';
 import { formatDateTime, toDateKey } from '../lib/dates';
 import { isNativeApp } from '../lib/native';
 import {
+  checkExactAlarmPermission,
   checkNotificationPermission,
   notificationsSupported,
+  requestExactAlarmPermission,
   requestNotificationPermission,
 } from '../lib/notifications';
 import { parseBackupBundle } from '../lib/validation';
@@ -42,7 +46,7 @@ function parseLeadMinutes(value: string): number | null {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return null;
   const rounded = Math.round(parsed);
-  if (rounded < 0 || rounded > 120) return null;
+  if (rounded < 0 || rounded > MAX_LEAD_MINUTES) return null;
   return rounded;
 }
 
@@ -51,6 +55,7 @@ export function SettingsPage() {
   const lastScheduleUpdate = useAppStore(
     (state) => state.lastScheduleUpdate,
   );
+  const schedulesAreDemo = useAppStore((state) => state.schedulesAreDemo);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const createBackup = useAppStore((state) => state.createBackup);
   const importBackup = useAppStore((state) => state.importBackup);
@@ -64,6 +69,7 @@ export function SettingsPage() {
   );
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [exactAlarm, setExactAlarm] = useState<PermissionState | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const native = isNativeApp();
 
@@ -86,6 +92,17 @@ export function SettingsPage() {
       window.removeEventListener('focus', refreshPermission);
     };
   }, []);
+
+  useEffect(() => {
+    if (!native) return;
+    let active = true;
+    void checkExactAlarmPermission().then((value) => {
+      if (active) setExactAlarm(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, [native]);
 
   const support = notificationsSupported();
 
@@ -156,13 +173,30 @@ export function SettingsPage() {
     }
   };
 
+  const handleExactAlarm = async () => {
+    const status = await requestExactAlarmPermission();
+    setExactAlarm(status);
+    setFeedback(
+      status === 'granted'
+        ? {
+            type: 'success',
+            message: 'Alarmas exactas permitidas para esta aplicación.',
+          }
+        : {
+            type: 'error',
+            message:
+              'El sistema no ha concedido las alarmas exactas. Los avisos pueden retrasarse.',
+          },
+    );
+  };
+
   const handleSaveLead = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const parsed = parseLeadMinutes(leadMinutes);
     if (parsed === null) {
       setFeedback({
         type: 'error',
-        message: 'Usa un número de minutos entre 0 y 120.',
+        message: `Usa un número de minutos entre 0 y ${MAX_LEAD_MINUTES}.`,
       });
       return;
     }
@@ -228,16 +262,29 @@ export function SettingsPage() {
       const raw: unknown = JSON.parse(await file.text());
       const bundle = parseBackupBundle(raw);
       const confirmed = window.confirm(
-        'Importar este respaldo reemplazará todos los circuitos y dispositivos guardados. ¿Continuar?',
+        'Se exportará primero un respaldo de los datos actuales y después se importará el archivo. Se reemplazarán todos los circuitos y dispositivos guardados. ¿Continuar?',
       );
       if (!confirmed) return;
 
       setBusy(true);
+
+      // Red de seguridad: el usuario siempre puede volver atrás si se equivoca
+      // de archivo. Si el guardado falla, la importación no se bloquea.
+      try {
+        await saveBackupFile(
+          `rotacion-circuitos-antes-de-importar-${toDateKey(new Date())}.json`,
+          JSON.stringify(createBackup(), null, 2),
+        );
+      } catch {
+        // En algunos navegadores el usuario puede cancelar la descarga.
+      }
+
       await importBackup(bundle);
       setPermission(await checkNotificationPermission());
       setFeedback({
         type: 'success',
-        message: 'Respaldo importado correctamente.',
+        message:
+          'Respaldo importado correctamente. Se exportó una copia de los datos anteriores.',
       });
     } catch (error) {
       setFeedback({ type: 'error', message: getErrorMessage(error) });
@@ -272,6 +319,13 @@ export function SettingsPage() {
 
   const notificationActive =
     settings.notificationsEnabled && permission === 'granted';
+
+  const updateTimestamp = lastScheduleUpdate
+    ? Date.parse(lastScheduleUpdate)
+    : Number.NaN;
+  const isStale =
+    Number.isFinite(updateTimestamp) &&
+    Date.now() - updateTimestamp > SCHEDULE_STALE_DAYS * 86_400_000;
 
   return (
     <div className="page">
@@ -318,8 +372,8 @@ export function SettingsPage() {
         <div className="settings-heading">
           <h2 id="notifications-title">Avisos de apagón</h2>
           <p>
-            Recibe un recordatorio local antes de que comience el próximo
-            apagón.
+            Recibe recordatorios locales antes de que comiencen tus próximos
+            apagones.
           </p>
         </div>
 
@@ -354,7 +408,7 @@ export function SettingsPage() {
             <input
               type="number"
               min="0"
-              max="120"
+              max={MAX_LEAD_MINUTES}
               step="1"
               inputMode="numeric"
               value={leadMinutes}
@@ -372,9 +426,34 @@ export function SettingsPage() {
 
         <p className="hint">
           {native
-            ? 'Los avisos se programan como notificaciones locales de Android. Pueden requerir permiso de alarmas exactas y el fabricante puede retrasarlos si la app está cerrada.'
-            : 'Los avisos usan la API de notificaciones y el Service Worker. En algunos sistemas el envío exacto en segundo plano puede variar; para mayor fiabilidad, instala la PWA y permite las notificaciones.'}
+            ? 'Se programan hasta 7 avisos de apagón en Android. Abre la app al menos una vez al día para mantener la tanda actualizada; el fabricante puede retrasar los avisos si la app está cerrada.'
+            : 'Los avisos usan la API de notificaciones y el Service Worker. En la web solo se garantiza el aviso del próximo apagón y puede no dispararse con la app cerrada, así que ábrela al menos una vez al día.'}
         </p>
+
+        {native && exactAlarm !== 'granted' && (
+          <div className="exact-alarm-row">
+            <p className="hint">
+              Alarmas exactas:{' '}
+              <strong>
+                {exactAlarm === 'denied'
+                  ? 'no permitidas'
+                  : exactAlarm === 'prompt'
+                    ? 'pendientes'
+                    : 'sin comprobar'}
+              </strong>
+              . Sin este permiso el sistema puede retrasar los avisos varios
+              minutos.
+            </p>
+            <button
+              className="btn btn-quiet"
+              type="button"
+              onClick={handleExactAlarm}
+              disabled={busy}
+            >
+              Permitir alarmas exactas
+            </button>
+          </div>
+        )}
 
         {settings.notificationsEnabled && permission !== 'granted' && (
           <p className="inline-message warning">
@@ -422,8 +501,13 @@ export function SettingsPage() {
         </div>
 
         <p className="data-note">
-          Última actualización oficial de horarios:{' '}
-          {formatDateTime(lastScheduleUpdate)}
+          Última actualización de horarios:{' '}
+          {formatDateTime(lastScheduleUpdate)}.
+          {schedulesAreDemo
+            ? ' Ahora mismo son datos de ejemplo: si tu circuito no aparece, edítalo a mano o espera a una actualización real.'
+            : isStale
+              ? ` Los horarios tienen más de ${SCHEDULE_STALE_DAYS} días y pueden haber cambiado.`
+              : ''}
         </p>
       </section>
 

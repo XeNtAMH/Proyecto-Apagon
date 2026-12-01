@@ -6,6 +6,29 @@ import {
 const DEFAULT_TIMEOUT_MS = 7_000;
 
 /**
+ * La fuente de horarios puede publicarse fuera de la app (GitHub Pages,
+ * Netlify…) con `VITE_SCHEDULES_URL`. Se exige HTTPS salvo en localhost para
+ * no aceptar datos por un canal inseguro. Sin la variable se usa el JSON
+ * empaquetado en `public/`, que es el modo de ejemplo.
+ */
+function schedulesUrl(): URL {
+  const configured = import.meta.env.VITE_SCHEDULES_URL?.trim();
+
+  if (configured) {
+    const url = new URL(configured);
+    if (url.protocol !== 'https:' && url.hostname !== 'localhost') {
+      throw new Error('La URL de horarios debe usar HTTPS.');
+    }
+    return url;
+  }
+
+  return new URL(
+    'schedules.json',
+    new URL(import.meta.env.BASE_URL, window.location.origin),
+  );
+}
+
+/**
  * La respuesta puede venir de la caché Stale-While-Revalidate del Service
  * Worker. La app nunca espera esta llamada para pintar datos ya guardados.
  */
@@ -20,10 +43,7 @@ export async function fetchOfficialSchedules(
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = new URL(
-      'schedules.json',
-      new URL(import.meta.env.BASE_URL, window.location.origin),
-    );
+    const url = schedulesUrl();
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal: controller.signal,

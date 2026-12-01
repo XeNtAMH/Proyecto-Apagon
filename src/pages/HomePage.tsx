@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { Icon } from '../components/Icon';
 import { useNow } from '../hooks/useNow';
+import { SCHEDULE_STALE_DAYS } from '../lib/constants';
 import {
   formatDateTime,
   formatDayLabel,
@@ -43,6 +45,7 @@ export function HomePage() {
   const lastScheduleUpdate = useAppStore(
     (state) => state.lastScheduleUpdate,
   );
+  const schedulesAreDemo = useAppStore((state) => state.schedulesAreDemo);
   const now = useNow(1000);
 
   const selectedCircuit = circuits.find(
@@ -50,6 +53,33 @@ export function HomePage() {
   );
   const activeDevice = devices.find(
     (device) => device.id === settings.activeDeviceId,
+  );
+
+  // El estado y las ventanas solo cambian al pasar de minuto. La cuenta
+  // regresiva sí necesita el reloj de cada segundo, pero no vuelve a recorrer
+  // ~64 días de horario en cada tick.
+  const minuteKey = Math.floor(now.getTime() / 60_000);
+  const nowMinute = useMemo(() => new Date(minuteKey * 60_000), [minuteKey]);
+  const status = useMemo(
+    () =>
+      selectedCircuit
+        ? getCurrentStatus(selectedCircuit.schedule, nowMinute)
+        : ('unknown' as const),
+    [selectedCircuit, nowMinute],
+  );
+  const windows = useMemo(
+    () =>
+      selectedCircuit
+        ? getNextChargeWindows(selectedCircuit.schedule, nowMinute, 4)
+        : [],
+    [selectedCircuit, nowMinute],
+  );
+  const nextOutage = useMemo(
+    () =>
+      selectedCircuit
+        ? getNextOutage(selectedCircuit.schedule, nowMinute)
+        : null,
+    [selectedCircuit, nowMinute],
   );
 
   if (!selectedCircuit) {
@@ -70,15 +100,12 @@ export function HomePage() {
     );
   }
 
-  const status = getCurrentStatus(selectedCircuit.schedule, now);
-  const windows = getNextChargeWindows(selectedCircuit.schedule, now, 4);
   const primaryWindow = windows[0];
   const isActive =
     primaryWindow !== undefined &&
     primaryWindow.start.getTime() <= now.getTime() &&
     now.getTime() < primaryWindow.end.getTime();
   const upcomingWindows = windows.slice(1, 4);
-  const nextOutage = getNextOutage(selectedCircuit.schedule, now);
 
   const countdownTarget = primaryWindow
     ? isActive
@@ -105,7 +132,10 @@ export function HomePage() {
       : null;
 
   let statusContext = 'No hay ventanas de carga registradas en el horizonte.';
-  if (primaryWindow && status === 'outage') {
+  if (status === 'unknown') {
+    statusContext =
+      'Añade las horas con luz de tu circuito o espera a la próxima actualización.';
+  } else if (primaryWindow && status === 'outage') {
     statusContext = `La energía está prevista para las ${formatTime(
       primaryWindow.start,
     )}.`;
@@ -116,6 +146,17 @@ export function HomePage() {
         )}.`
       : 'No hay otro apagón registrado en el horizonte.';
   }
+
+  const updateTimestamp = lastScheduleUpdate
+    ? Date.parse(lastScheduleUpdate)
+    : Number.NaN;
+  const staleDays = Number.isFinite(updateTimestamp)
+    ? Math.floor((now.getTime() - updateTimestamp) / 86_400_000)
+    : null;
+  const scheduleIsStale =
+    !schedulesAreDemo &&
+    staleDays !== null &&
+    staleDays > SCHEDULE_STALE_DAYS;
 
   return (
     <div className="page home-page">
@@ -134,14 +175,17 @@ export function HomePage() {
         </a>
       </header>
 
-      {settings.circuitPending && (
-        <a className="notice-card notice-warning" href="#/mi-circuito">
+      {scheduleIsStale && (
+        <a className="notice-card notice-warning" href="#/ajustes">
           <span className="notice-icon">
-            <Icon name="pin" size={22} />
+            <Icon name="clock" size={22} />
           </span>
           <span className="notice-copy">
-            <strong>Confirma tu circuito</strong>
-            <span>Elegiste «No sé». Búscalo por tu zona en un minuto.</span>
+            <strong>Horarios de hace {staleDays} días</strong>
+            <span>
+              Pueden haber cambiado. Comprueba si hay una actualización
+              disponible.
+            </span>
           </span>
           <Icon name="arrow-right" size={20} />
         </a>
@@ -153,18 +197,39 @@ export function HomePage() {
         aria-live="polite"
       >
         <span className="status-icon">
-          <Icon name={status === 'power' ? 'bolt' : 'plug'} size={31} />
+          <Icon
+            name={
+              status === 'power'
+                ? 'bolt'
+                : status === 'outage'
+                  ? 'plug'
+                  : 'calendar'
+            }
+            size={31}
+          />
         </span>
         <div className="status-copy">
           <p className="status-label">
-            {status === 'power' ? 'CON LUZ' : 'SIN LUZ'}
+            {status === 'power'
+              ? 'CON LUZ'
+              : status === 'outage'
+                ? 'SIN LUZ'
+                : 'SIN DATOS'}
           </p>
           <p className="status-description">
             {status === 'power'
               ? 'Hay energía en este momento.'
-              : 'Sin energía según el horario registrado.'}
+              : status === 'outage'
+                ? 'Sin energía según el horario registrado.'
+                : `Aún no tenemos el horario de ${selectedCircuit.name}.`}
           </p>
           <p className="status-context">{statusContext}</p>
+          {status === 'unknown' && (
+            <a className="status-link" href="#/circuito">
+              Editar horario
+              <Icon name="arrow-right" size={16} />
+            </a>
+          )}
         </div>
       </section>
 
@@ -225,12 +290,17 @@ export function HomePage() {
       ) : (
         <section className="empty-card" aria-label="Ventanas de carga">
           <span className="empty-icon">
-            <Icon name="plug" size={30} />
+            <Icon name={status === 'unknown' ? 'calendar' : 'plug'} size={30} />
           </span>
-          <h2>Sin ventanas de carga</h2>
+          <h2>
+            {status === 'unknown'
+              ? 'Horario no disponible'
+              : 'Sin ventanas de carga'}
+          </h2>
           <p>
-            No hay horas con luz registradas para los próximos 31 días. Revisa
-            el horario de tu circuito.
+            {status === 'unknown'
+              ? 'Todavía no hay horas con luz registradas para este circuito. Añádelas para ver tu estado y las próximas ventanas de carga.'
+              : 'No hay horas con luz registradas para los próximos 31 días. Revisa el horario de tu circuito.'}
           </p>
           <a className="btn btn-primary" href="#/circuito">
             Editar horario
@@ -302,8 +372,12 @@ export function HomePage() {
       <footer className="last-update">
         <Icon name="clock" size={15} />
         <span>
-          Última actualización de horarios:{' '}
-          {formatDateTime(lastScheduleUpdate)}
+          {`${
+            schedulesAreDemo
+              ? 'Horarios de ejemplo'
+              : 'Última actualización de horarios'
+          }: ${formatDateTime(lastScheduleUpdate)}`}
+          {schedulesAreDemo ? ' · no son datos reales verificados' : ''}
         </span>
       </footer>
     </div>

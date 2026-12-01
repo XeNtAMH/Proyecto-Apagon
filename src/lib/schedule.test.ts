@@ -8,6 +8,8 @@ import {
   getCurrentStatus,
   getNextChargeWindows,
   getNextOutage,
+  getUpcomingOutages,
+  hasScheduleData,
   normalizeIntervals,
 } from './schedule';
 
@@ -269,4 +271,78 @@ describe('normalizeIntervals', () => {
       normalizeIntervals([{ start: '22:00', end: '02:00' }]),
     ).toEqual([{ start: '22:00', end: '02:00' }]);
   });
+});
+
+describe('sin datos de horario', () => {
+  it('hasScheduleData distingue un horario vacío de uno con ventanas', () => {
+    expect(hasScheduleData(createEmptyWeeklySchedule())).toBe(false);
+    expect(hasScheduleData([])).toBe(false);
+    expect(
+      hasScheduleData(withDay('monday', [{ start: '10:00', end: '12:00' }])),
+    ).toBe(true);
+  });
+
+  it('getCurrentStatus devuelve unknown, no outage, sin horario', () => {
+    expect(getCurrentStatus(createEmptyWeeklySchedule(), mondayAt(12))).toBe(
+      'unknown',
+    );
+    expect(getCurrentStatus([], mondayAt(12))).toBe('unknown');
+  });
+
+  it('getUpcomingOutages no inventa apagones sin datos', () => {
+    expect(getUpcomingOutages(createEmptyWeeklySchedule(), mondayAt(12), 7)).toEqual(
+      [],
+    );
+    expect(getNextOutage(createEmptyWeeklySchedule(), mondayAt(12))).toBeNull();
+  });
+});
+
+describe('getUpcomingOutages', () => {
+  it('encadena varios apagones conocidos', () => {
+    const schedule = withDay('monday', [{ start: '10:00', end: '12:00' }]);
+    const outages = getUpcomingOutages(schedule, mondayAt(12, 30), 3);
+
+    expect(outages.length).toBeGreaterThanOrEqual(2);
+    expect(outages[0].start.getTime()).toBe(mondayAt(12).getTime());
+    expect(outages[1].start.getTime()).toBe(
+      at(2026, 11, 16, 12).getTime(),
+    );
+  });
+
+  it('respeta el número solicitado', () => {
+    const schedule = withDay('monday', [{ start: '10:00', end: '12:00' }]);
+    expect(getUpcomingOutages(schedule, mondayAt(12, 30), 2)).toHaveLength(2);
+  });
+});
+
+describe('cambio de horario en America/Havana', () => {
+  const havana = process.env.TZ === 'America/Havana';
+
+  it.runIf(havana)(
+    'la ventana nocturna pierde una hora al adelantar el reloj',
+    () => {
+      // Cuba adelanta el reloj a las 00:00 del 8 de marzo de 2026.
+      const schedule = withDay('saturday', [
+        { start: '22:00', end: '02:00' },
+      ]);
+      const windows = getNextChargeWindows(schedule, at(2026, 3, 7, 23), 1);
+
+      expect(windows).toHaveLength(1);
+      expect(windows[0].durationMin).toBe(180);
+    },
+  );
+
+  it.runIf(havana)(
+    'un día completo dura 25 h al atrasar el reloj',
+    () => {
+      // Cuba atrasa el reloj a las 01:00 del 1 de noviembre de 2026.
+      const schedule = withDay('sunday', [
+        { start: '00:00', end: '00:00' },
+      ]);
+      const windows = getNextChargeWindows(schedule, at(2026, 11, 1, 12), 1);
+
+      expect(windows).toHaveLength(1);
+      expect(windows[0].durationMin).toBe(25 * 60);
+    },
+  );
 });
