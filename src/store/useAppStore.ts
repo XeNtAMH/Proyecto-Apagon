@@ -51,6 +51,12 @@ interface AppStore {
   /** Los horarios publicados son de ejemplo, no datos reales verificados. */
   schedulesAreDemo: boolean;
   syncing: boolean;
+  /** Última comprobación correcta de la fuente de horarios. */
+  lastSyncAt: string | null;
+  /** Mensaje del último fallo de descarga; se limpia al volver a comprobar. */
+  lastSyncError: string | null;
+  /** `true` si la última descarga aplicó datos nuevos; `false` si ya eran los últimos. */
+  lastSyncUpdated: boolean | null;
   /** Hay un Service Worker nuevo esperando a que el usuario recargue. */
   updateAvailable: boolean;
   applyUpdate: (() => Promise<void>) | null;
@@ -183,6 +189,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   lastScheduleUpdate: null,
   schedulesAreDemo: true,
   syncing: false,
+  lastSyncAt: null,
+  lastSyncError: null,
+  lastSyncUpdated: null,
   updateAvailable: false,
   applyUpdate: null,
 
@@ -213,9 +222,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
         // Primer arranque sin datos: intenta red y, si falla, usa el respaldo local.
         if (circuits.length === 0) {
+          const storedSource = parseUserSettings(
+            storedSettings,
+            DEFAULT_USER_SETTINGS,
+          ).schedulesUrl;
           let scheduleFile = FALLBACK_SCHEDULES;
           try {
-            scheduleFile = await fetchOfficialSchedules();
+            scheduleFile = await fetchOfficialSchedules({
+              url: storedSource,
+            });
           } catch {
             scheduleFile = FALLBACK_SCHEDULES;
           }
@@ -259,10 +274,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   refreshSchedules: async () => {
     if (get().syncing || get().hydration !== 'ready') return;
-    set({ syncing: true });
+    set({ syncing: true, lastSyncError: null });
+
+    const checkedAt = new Date().toISOString();
 
     try {
-      const remote = await fetchOfficialSchedules();
+      const remote = await fetchOfficialSchedules({
+        url: get().settings.schedulesUrl,
+      });
       const remoteTimestamp = Date.parse(remote.updatedAt);
       const currentTimestamp = get().lastScheduleUpdate
         ? Date.parse(get().lastScheduleUpdate as string)
@@ -276,6 +295,11 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           set({ schedulesAreDemo: remote.demo });
           await setStoredSchedulesAreDemo(remote.demo);
         }
+        set({
+          lastSyncAt: checkedAt,
+          lastSyncUpdated: false,
+          lastSyncError: null,
+        });
         return;
       }
 
@@ -296,9 +320,16 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         settings,
         lastScheduleUpdate: remote.updatedAt,
         schedulesAreDemo: remote.demo,
+        lastSyncAt: checkedAt,
+        lastSyncUpdated: true,
+        lastSyncError: null,
       });
-    } catch {
-      // Sin conexión o caché fría: se conservan los datos de IndexedDB.
+    } catch (error) {
+      // Sin conexión, CORS o caché fría: se conservan los datos de IndexedDB.
+      set({
+        lastSyncError: getErrorMessage(error),
+        lastSyncUpdated: null,
+      });
     } finally {
       set({ syncing: false });
     }
@@ -511,6 +542,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     );
     const lastScheduleUpdate =
       bundle.lastScheduleUpdate ?? get().lastScheduleUpdate;
+    const schedulesAreDemo =
+      bundle.schedulesAreDemo ?? get().schedulesAreDemo;
 
     // Una sola transacción: si falla a mitad no quedan circuitos nuevos con
     // dispositivos viejos (ni al contrario).
@@ -519,6 +552,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       devices: bundle.devices,
       settings,
       lastScheduleUpdate,
+      schedulesAreDemo,
     });
 
     set({
@@ -526,6 +560,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       devices: bundle.devices,
       settings,
       lastScheduleUpdate,
+      schedulesAreDemo,
     });
   },
 
@@ -539,8 +574,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       devices: get().devices,
       settings,
       lastScheduleUpdate: file.updatedAt,
+      schedulesAreDemo: file.demo,
     });
-    await setStoredSchedulesAreDemo(file.demo);
 
     set({
       circuits,
@@ -551,7 +586,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   createBackup: () => {
-    const { circuits, devices, settings, lastScheduleUpdate } = get();
+    const {
+      circuits,
+      devices,
+      settings,
+      lastScheduleUpdate,
+      schedulesAreDemo,
+    } = get();
     return {
       app: 'rotacion-circuitos',
       version: 1,
@@ -560,6 +601,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       devices,
       settings,
       lastScheduleUpdate,
+      schedulesAreDemo,
     };
   },
 

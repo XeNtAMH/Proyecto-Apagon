@@ -50,6 +50,11 @@ describe('searchCircuits', () => {
     expect(results[0].circuitId).toBe('1233');
   });
 
+  it('encuentra por ID de circuito', () => {
+    const results = searchCircuits(points, '1233');
+    expect(results.map((item) => item.circuitId)).toEqual(['1233']);
+  });
+
   it('no distingue mayúsculas ni tildes', () => {
     expect(searchCircuits(points, 'revolucion')[0].circuitId).toBe('1242');
     expect(searchCircuits(points, 'REVOLUCIÓN')[0].circuitId).toBe('1242');

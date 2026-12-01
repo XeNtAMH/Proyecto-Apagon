@@ -62,7 +62,7 @@ function scoreMatch(haystack: string, tokens: string[]): number {
 
 /**
  * Filtra y ordena circuitos por relevancia. La consulta se compara con
- * «nombre + municipio» sin tildes ni mayúsculas. Con una consulta vacía
+ * «nombre + municipio + ID» sin tildes ni mayúsculas. Con una consulta vacía
  * devuelve todos los circuitos del municipio elegido.
  */
 export function searchCircuits(
@@ -83,7 +83,7 @@ export function searchCircuits(
     if (municipality && municipalityText !== municipality) continue;
 
     const haystack = normalizeText(
-      `${circuit.circuitName} ${circuit.municipality}`,
+      `${circuit.circuitName} ${circuit.municipality} ${circuit.circuitId}`,
     );
     const score = tokens.length > 0 ? scoreMatch(haystack, tokens) : 0;
     if (score === -1) continue;

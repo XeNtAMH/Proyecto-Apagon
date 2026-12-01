@@ -157,6 +157,17 @@ describe('parseBackupBundle', () => {
     );
     expect(parsed.settings.notificationLeadMinutes).toBe(MAX_LEAD_MINUTES);
   });
+
+  it('conserva si los horarios del respaldo eran de ejemplo', () => {
+    expect(
+      parseBackupBundle(validBundle({ schedulesAreDemo: false }))
+        .schedulesAreDemo,
+    ).toBe(false);
+    expect(
+      parseBackupBundle(validBundle({ schedulesAreDemo: true }))
+        .schedulesAreDemo,
+    ).toBe(true);
+  });
 });
 
 describe('parseUserSettings', () => {
@@ -169,6 +180,45 @@ describe('parseUserSettings', () => {
   it('ignora temas desconocidos', () => {
     const settings = parseUserSettings({ theme: 'neon' });
     expect(settings.theme).toBe('system');
+  });
+
+  it('acepta una fuente HTTPS y elimina espacios sobrantes', () => {
+    const settings = parseUserSettings({
+      schedulesUrl: '  https://ejemplo.com/horarios.json  ',
+    });
+    expect(settings.schedulesUrl).toBe('https://ejemplo.com/horarios.json');
+  });
+
+  it('permite HTTP solo en localhost para desarrollo', () => {
+    expect(
+      parseUserSettings({ schedulesUrl: 'http://localhost:4173/schedules.json' })
+        .schedulesUrl,
+    ).toBe('http://localhost:4173/schedules.json');
+    expect(
+      parseUserSettings({ schedulesUrl: 'http://192.168.1.10/schedules.json' })
+        .schedulesUrl,
+    ).toBeNull();
+  });
+
+  it('rechaza HTTP remoto, credenciales y esquemas desconocidos', () => {
+    expect(
+      parseUserSettings({ schedulesUrl: 'http://ejemplo.com/horarios.json' })
+        .schedulesUrl,
+    ).toBeNull();
+    expect(
+      parseUserSettings({
+        schedulesUrl: 'https://usuario:clave@ejemplo.com/horarios.json',
+      }).schedulesUrl,
+    ).toBeNull();
+    expect(
+      parseUserSettings({ schedulesUrl: 'file:///C:/horarios.json' })
+        .schedulesUrl,
+    ).toBeNull();
+  });
+
+  it('vaciar la URL vuelve a los horarios incluidos', () => {
+    expect(parseUserSettings({ schedulesUrl: '' }).schedulesUrl).toBeNull();
+    expect(parseUserSettings({ schedulesUrl: null }).schedulesUrl).toBeNull();
   });
 });
 

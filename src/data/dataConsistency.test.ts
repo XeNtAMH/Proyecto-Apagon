@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseCircuitPoints } from '../lib/circuitLookup';
 import { parseOfficialSchedules } from '../lib/validation';
+import { FALLBACK_SCHEDULES } from './fallbackSchedules';
 
 async function readJson(relativePath: string): Promise<unknown> {
   const path = fileURLToPath(new URL(`../../${relativePath}`, import.meta.url));
@@ -48,5 +49,15 @@ describe('coherencia de los datos publicados', () => {
     );
     const ids = schedules.circuits.map((circuit) => circuit.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('el respaldo para el primer arranque coincide con schedules.json', async () => {
+    // Si se edita uno y no el otro, un dispositivo sin red recibe horarios
+    // distintos de los publicados. Este test obliga a mantenerlos sincronizados.
+    const published = parseOfficialSchedules(
+      await readJson('public/schedules.json'),
+    );
+    const fallback = parseOfficialSchedules(FALLBACK_SCHEDULES);
+    expect(fallback).toEqual(published);
   });
 });

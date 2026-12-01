@@ -19,7 +19,11 @@ import {
   requestExactAlarmPermission,
   requestNotificationPermission,
 } from '../lib/notifications';
-import { parseBackupBundle, parseOfficialSchedules } from '../lib/validation';
+import {
+  normalizeSchedulesUrl,
+  parseBackupBundle,
+  parseOfficialSchedules,
+} from '../lib/validation';
 import { useAppStore } from '../store/useAppStore';
 import type { Theme } from '../types';
 
@@ -62,10 +66,18 @@ export function SettingsPage() {
   const importOfficialSchedules = useAppStore(
     (state) => state.importOfficialSchedules,
   );
+  const refreshSchedules = useAppStore((state) => state.refreshSchedules);
+  const syncing = useAppStore((state) => state.syncing);
+  const lastSyncAt = useAppStore((state) => state.lastSyncAt);
+  const lastSyncError = useAppStore((state) => state.lastSyncError);
+  const lastSyncUpdated = useAppStore((state) => state.lastSyncUpdated);
   const { canInstall, install } = useInstallPrompt();
 
   const [leadMinutes, setLeadMinutes] = useState(
     String(settings.notificationLeadMinutes),
+  );
+  const [schedulesUrlInput, setSchedulesUrlInput] = useState(
+    settings.schedulesUrl ?? '',
   );
   const [permission, setPermission] = useState<NotificationPermission | null>(
     null,
@@ -80,6 +92,10 @@ export function SettingsPage() {
   useEffect(() => {
     setLeadMinutes(String(settings.notificationLeadMinutes));
   }, [settings.notificationLeadMinutes]);
+
+  useEffect(() => {
+    setSchedulesUrlInput(settings.schedulesUrl ?? '');
+  }, [settings.schedulesUrl]);
 
   useEffect(() => {
     let active = true;
@@ -213,6 +229,74 @@ export function SettingsPage() {
         type: 'success',
         message: 'Tiempo de anticipación guardado.',
       });
+    } catch (error) {
+      setFeedback({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reportSyncResult = () => {
+    const state = useAppStore.getState();
+    if (state.lastSyncError) {
+      setFeedback({
+        type: 'error',
+        message: `No se pudieron descargar los horarios: ${state.lastSyncError}`,
+      });
+      return;
+    }
+
+    setFeedback(
+      state.lastSyncUpdated
+        ? {
+            type: 'success',
+            message: 'Horarios actualizados a la versión publicada.',
+          }
+        : {
+            type: 'success',
+            message: 'Los horarios guardados ya eran los más recientes.',
+          },
+    );
+  };
+
+  const handleSaveSchedulesSource = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    if (busy || syncing) return;
+
+    const trimmed = schedulesUrlInput.trim();
+    const normalized = trimmed ? normalizeSchedulesUrl(trimmed) : null;
+    if (trimmed && !normalized) {
+      setFeedback({
+        type: 'error',
+        message:
+          'La URL debe usar HTTPS y tener un formato válido. Solo se permite HTTP en localhost para desarrollo.',
+      });
+      return;
+    }
+
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await updateSettings({ schedulesUrl: normalized });
+      setSchedulesUrlInput(normalized ?? '');
+      await refreshSchedules();
+      reportSyncResult();
+    } catch (error) {
+      setFeedback({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheckSchedules = async () => {
+    if (busy || syncing) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await refreshSchedules();
+      reportSyncResult();
     } catch (error) {
       setFeedback({ type: 'error', message: getErrorMessage(error) });
     } finally {
@@ -372,6 +456,13 @@ export function SettingsPage() {
     Number.isFinite(updateTimestamp) &&
     Date.now() - updateTimestamp > SCHEDULE_STALE_DAYS * 86_400_000;
 
+  const lastCheckLabel = lastSyncAt
+    ? formatDateTime(lastSyncAt)
+    : 'todavía no se ha comprobado';
+  const builtInSource =
+    import.meta.env.VITE_SCHEDULES_URL?.trim() ||
+    'horarios incluidos en la app';
+
   return (
     <div className="page">
       <header className="page-header">
@@ -504,6 +595,79 @@ export function SettingsPage() {
           <p className="inline-message warning">
             El recordatorio está marcado, pero el sistema no ha concedido el
             permiso. Actívalo en los ajustes de la aplicación.
+          </p>
+        )}
+      </section>
+
+      <section className="settings-card" aria-labelledby="source-title">
+        <div className="settings-heading">
+          <h2 id="source-title">Fuente de horarios</h2>
+          <p>
+            Por defecto se usan los horarios incluidos en la app. Si alguien
+            publica un JSON actualizado, indica aquí su URL HTTPS para
+            descargarlo sin reinstalar el APK.
+          </p>
+        </div>
+
+        <form className="lead-form" onSubmit={handleSaveSchedulesSource}>
+          <label className="field">
+            <span>URL del JSON de horarios</span>
+            <input
+              type="url"
+              value={schedulesUrlInput}
+              onChange={(event) => setSchedulesUrlInput(event.target.value)}
+              placeholder="https://ejemplo.com/horarios/schedules.json"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy || syncing}
+            />
+          </label>
+          <button
+            className="btn btn-primary"
+            type="submit"
+            disabled={busy || syncing}
+          >
+            Guardar y comprobar
+          </button>
+        </form>
+
+        <div className="backup-actions">
+          <button
+            className="btn btn-quiet btn-small"
+            type="button"
+            onClick={() => void handleCheckSchedules()}
+            disabled={busy || syncing}
+          >
+            <Icon name="download" size={18} />
+            {syncing ? 'Comprobando…' : 'Comprobar ahora'}
+          </button>
+        </div>
+
+        <p className="data-note">
+          Origen actual:{' '}
+          <strong>{settings.schedulesUrl ?? builtInSource}</strong>. Última
+          comprobación: {lastCheckLabel}.
+        </p>
+
+        <p className="hint">
+          Deja el campo vacío para usar la fuente incluida o la definida al
+          compilar. La URL debe permitir CORS y publicar una fecha{' '}
+          <code>updatedAt</code> posterior a la guardada; si no, la app conserva
+          los datos actuales. En Android, esta fuente sí se actualiza con red
+          aunque el APK no cambie.
+        </p>
+
+        {lastSyncError && (
+          <p className="inline-message warning" role="status">
+            {lastSyncError}
+          </p>
+        )}
+
+        {!lastSyncError && lastSyncUpdated !== null && (
+          <p className="hint" role="status">
+            {lastSyncUpdated
+              ? 'La última comprobación aplicó horarios nuevos.'
+              : 'La última comprobación confirmó que ya tienes los horarios más recientes.'}
           </p>
         )}
       </section>

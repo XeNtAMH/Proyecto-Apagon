@@ -109,7 +109,8 @@ oficiales iniciales. Se usa solo cuando IDB está vacío y falla la descarga.
 inválida del servidor.
 
 **Consecuencia:** el respaldo y `public/schedules.json` deben mantenerse
-sincronizados. El respaldo no sustituye al JSON oficial en cargas posteriores.
+sincronizados; `dataConsistency.test.ts` compara ambos archivos completos. El
+respaldo no sustituye al JSON oficial en cargas posteriores.
 
 ## 11. Sincronización condicionada por `updatedAt`
 
@@ -120,7 +121,8 @@ guardado localmente.
 pisen datos más recientes.
 
 **Consecuencia:** si se publican cambios en los horarios sin aumentar
-`updatedAt`, la app los ignorará.
+`updatedAt`, la app los ignorará. La comparación se hace igual con la fuente
+que el usuario configure en Ajustes.
 
 ## 12. Los circuitos oficiales protegidos se convierten en personales
 
@@ -185,7 +187,7 @@ variables CSS para mantener el contraste.
 ## 17. Pruebas del motor puro
 
 **Decisión:** la lógica de horarios se concentra en `src/lib/schedule.ts` y se
-prueba con Vitest sin DOM ni navegador. Los 25 tests cubren ventanas normales,
+prueba con Vitest sin DOM ni navegador. Los 32 tests cubren ventanas normales,
 cruces de medianoche, fusión, fechas específicas, apagón activo, límites,
 estimaciones y cuenta regresiva.
 
@@ -198,17 +200,17 @@ tests y este documento.
 ## 18. Dispositivos por catálogo y selección en dos pasos
 
 **Decisión:** en lugar de teclear los datos técnicos desde cero, se elige
-categoría y modelo. Los presets viven en `src/data/devicePresets.ts`, que se
-carga con `import()` dinámico y nunca entra en el JS inicial.
+categoría y modelo. El catálogo generado vive en `src/data/devices.generated.ts`
+y se carga con `import()` dinámico; nunca entra en el JS inicial.
 
 **Motivo:** la mayoría de usuarios no conoce la capacidad en Wh ni la potencia
 de entrada de su equipo. Un catálogo reduce errores, permite añadir un iPhone 14
 en tres toques y mantiene la app usable sin conexión.
 
-**Consecuencia:** al guardar se copian `batteryWh`, `chargeWatts` y `efficiency`
-al `Device`, y se conserva `presetId` solo como metadato de origen. Actualizar el
-catálogo no modifica dispositivos ya guardados. Cada categoría incluye un preset
-«No sé» con valores conservadores que la interfaz marca como estimados. Los
+**Consecuencia:** al guardar se copian `capacityWh`/`capacityMah`,
+`chargerWatts` y `efficiency` al `Device`, y se conserva `presetId` solo como
+metadato de origen. Actualizar el catálogo no modifica dispositivos ya guardados.
+El catálogo tiene 1.003 equipos y una única copia en el chunk bajo demanda. Los
 ajustes técnicos (capacidad en mAh/Wh, cargador y eficiencia) siguen disponibles
 dentro de `<details>` «Ajustes avanzados», cerrado por defecto tras añadir un
 modelo. El presupuesto de JS inicial se fija en 90 kB gzip.
@@ -221,7 +223,7 @@ cercano con la fórmula de Haversine en `src/lib/circuitLookup.ts` (sin
 dependencias) y acepta el resultado solo si está a **15 km o menos**. El fetch
 es perezoso: se dispara al abrir el mapa, el buscador o pulsar «Usar mi
 ubicación», nunca en el arranque, y se guarda en una caché en memoria. El
-buscador por nombre o municipio (`src/lib/circuitSearch.ts`) es el camino
+buscador por nombre, municipio o ID (`src/lib/circuitSearch.ts`) es el camino
 principal sin conexión y la alternativa accesible al mapa.
 
 **Motivo:** es más robusto y barato que mantener polígonos por provincia: los
@@ -235,11 +237,29 @@ conexión. Si el `circuitId` encontrado no existe todavía en los horarios, se
 crea un registro `placeholder` sin ventanas de luz, que Inicio muestra como
 **SIN DATOS** y que los datos futuros pueden reemplazar automáticamente.
 
+## 20. Fuente de horarios configurable en tiempo de ejecución
+
+**Decisión:** la fuente de horarios se resuelve en `src/lib/api.ts` con esta
+precedencia: URL HTTPS guardada por el usuario en Ajustes, `VITE_SCHEDULES_URL`
+fijada al compilar y `schedules.json` empaquetado. Ajustes permite guardar la
+URL y comprobar la actualización a mano; el estado de la última comprobación se
+muestra en la misma tarjeta.
+
+**Motivo:** en el APK no se puede cambiar una variable de entorno sin recompilar.
+Una URL guardada en IndexedDB permite publicar horarios nuevos y que el mismo
+APK los descargue. Mantener la variable de entorno sirve para despliegues web
+que quieran fijar una fuente por defecto.
+
+**Consecuencia:** solo se aceptan URLs HTTPS (o HTTP en localhost), sin
+credenciales embebidas. El servidor remoto debe permitir CORS. La URL viaja en
+los respaldos y la descarga sigue condicionada por `updatedAt`. Como el Service
+Worker solo cachea el `schedules.json` del mismo origen, una fuente externa
+depende de IndexedDB y de la red; nunca bloquea la pintura inicial.
+
 ## Futuro (no implementado)
 
 - Backend opcional con notificaciones push reales.
 - Sincronización entre dispositivos y cuentas.
 - Editor de fechas específicas más avanzado.
 - Pruebas E2E con Playwright y auditoría automatizada de accesibilidad.
-- Actualización manual visible cuando haya una versión nueva del Service
-  Worker.
+- Widget nativo de Android con el estado actual.

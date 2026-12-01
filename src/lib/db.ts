@@ -160,6 +160,7 @@ export async function replaceAllData(data: {
   devices: Device[];
   settings: UserSettings;
   lastScheduleUpdate: string | null;
+  schedulesAreDemo: boolean;
 }): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(
@@ -181,6 +182,10 @@ export async function replaceAllData(data: {
     data.lastScheduleUpdate
       ? meta.put(data.lastScheduleUpdate, LAST_UPDATE_KEY)
       : meta.delete(LAST_UPDATE_KEY),
+    meta.put(
+      data.schedulesAreDemo ? 'true' : 'false',
+      DEMO_KEY,
+    ),
     tx.done,
   ]);
 }

@@ -1,7 +1,7 @@
 # CONTINUAR — Rotación de Circuitos
 
 Fecha de corte: 2026-12-01
-Estado: **entrega funcional y verificada**. La PWA compila, pasa 103 tests y
+Estado: **entrega funcional y verificada**. La PWA compila, pasa 117 tests y
 abre sin conexión después de una primera carga.
 
 Este archivo es un traspaso breve. La documentación principal está en
@@ -24,23 +24,26 @@ Service Worker está desactivado en desarrollo a propósito.
 ## Verificado
 
 - `npm run typecheck`: app y Service Worker sin errores.
-- `npm test`: **103 tests en 9 archivos** con `TZ=America/Havana` como en el CI
-  (101 en local, porque los 2 de cambio de horario se omiten sin esa variable):
-  32 de horarios, 16 de validación, 18 de búsqueda de equipos, 11 de
-  circuitos/Haversine, 9 del buscador de circuitos, 7 del catálogo anterior, 4
-  del plan de carga, 3 de compartir horario y 3 de coherencia de datos.
-- `npm run build`: correcto; JS inicial 66.71 kB gzip (límite 90 kB).
-- Chunks bajo demanda verificados: Dispositivos, Mi circuito, catálogo de
-  dispositivos, Circuito y Ajustes. La PWA los precachea, así que siguen
-  disponibles offline. Leaflet (43.48 kB gzip + 6.46 kB CSS) queda fuera del
-  bundle inicial y del precache: solo se descarga al abrir «Buscar en el mapa».
-- Precache: 29 entradas (529.59 KiB). Los 6.855 puntos de
+- `npm test`: **117 tests en 10 archivos** con `TZ=America/Havana` como en el CI
+  (115 en local, porque los 2 de cambio de horario se omiten sin esa variable):
+  32 de horarios, 21 de validación, 18 de búsqueda de equipos, 11 de
+  circuitos/Haversine, 10 del buscador de circuitos, 7 del catálogo anterior, 7
+  de la fuente de horarios, 4 del plan de carga, 3 de compartir horario y 4 de
+  coherencia de datos.
+- `npm run build`: correcto; JS inicial 67.16 kB gzip (límite 90 kB).
+- Chunks bajo demanda verificados: Dispositivos (5.03 kB gzip), Mi circuito
+  (4.83 kB), catálogo de dispositivos (15.73 kB), Circuito (4.22 kB) y Ajustes
+  (4.67 kB). La PWA los precachea, así que siguen disponibles offline. Leaflet
+  (43.48 kB gzip + 6.46 kB CSS) queda fuera del bundle inicial y del precache:
+  solo se descarga al abrir «Buscar en el mapa».
+- Precache: 29 entradas (533.93 KiB). Los 6.855 puntos de
   `circuits-points.json` no se precachean; el Service Worker los guarda en
   `CacheFirst` al abrir el mapa o el buscador. Las teselas de OSM ya vistas usan
   una caché aparte (máximo 300, 30 días).
 - Datos de ejemplo coherentes: los IDs `1233`, `1242` y `1227` de
   `public/schedules.json` existen en `circuits-points.json`, con el mismo nombre
-  y municipio. El test `src/data/dataConsistency.test.ts` lo comprueba.
+  y municipio. `src/data/fallbackSchedules.ts` es idéntico al JSON publicado.
+  El test `src/data/dataConsistency.test.ts` comprueba ambas cosas.
 - Prueba real con Service Worker controlando la página:
   - recarga offline del shell y de las rutas;
   - IndexedDB con los 3 circuitos de ejemplo;
@@ -60,8 +63,10 @@ versión.
 - Persistencia IndexedDB: `src/lib/db.ts`.
 - Estado global y sincronización: `src/store/useAppStore.ts`.
 - Horarios de ejemplo: `public/schedules.json` y, para el primer arranque
-  offline, `src/data/fallbackSchedules.ts`. Para una fuente real, define
-  `VITE_SCHEDULES_URL` (ver `.env.example`).
+  offline, `src/data/fallbackSchedules.ts` (deben ser idénticos). Para una
+  fuente real: Ajustes > Fuente de horarios (URL HTTPS guardada en IndexedDB) o
+  `VITE_SCHEDULES_URL` al compilar. La precedencia se resuelve en
+  `src/lib/api.ts` y se prueba en `api.test.ts`.
 - Búsqueda de circuitos: `src/lib/circuitSearch.ts` y
   `src/pages/MiCircuito.tsx`.
 - Puntos cercanos y Haversine: `src/lib/circuitLookup.ts` (radio de 15 km).
@@ -110,7 +115,12 @@ versión.
 10. Mantener el JS inicial por debajo de 90 kB gzip. Las páginas secundarias van
     con `React.lazy`; Leaflet y el catálogo, con `import()` dinámico.
 11. La búsqueda de circuitos filtra por municipio, no por provincia: el JSON de
-    puntos no incluye provincia.
+    puntos no incluye provincia. Se busca por nombre, municipio e ID.
+12. La fuente de horarios sigue esta precedencia: URL guardada en Ajustes >
+    `VITE_SCHEDULES_URL` > `schedules.json` empaquetado. Solo se acepta HTTPS
+    (o HTTP en localhost) y nunca se aplican datos con `updatedAt` anterior.
+13. Si se edita `public/schedules.json`, hay que copiar el mismo contenido a
+    `src/data/fallbackSchedules.ts`; el test de coherencia falla si divergen.
 
 ## Pendientes manuales opcionales
 
@@ -124,6 +134,9 @@ navegador real:
 5. Probar el despliegue real con HTTPS, especialmente el alcance de `sw.js`, la
    ruta `schedules.json` y `VITE_SCHEDULES_URL` si se publica en un
    subdirectorio.
+6. Publicar un JSON de prueba con CORS y otra fecha `updatedAt`, configurarlo
+   desde Ajustes > Fuente de horarios y confirmar que se aplica y que sobrevive
+   a una recarga sin red. Repetirlo dentro del APK.
 
 ## Limitaciones conocidas
 
@@ -131,8 +144,9 @@ navegador real:
   «¿Hay luz ahora?» es un historial local de este dispositivo.
 - Los horarios incluidos son de ejemplo, no datos de la empresa eléctrica. Se
   pueden sustituir con `VITE_SCHEDULES_URL` o importando un JSON desde Ajustes.
-- En Android, el APK lee los horarios empaquetados salvo que se configure
-  `VITE_SCHEDULES_URL` y haya red.
+- En Android, el APK lee los horarios empaquetados salvo que se configure una
+  URL en Ajustes > Fuente de horarios (o `VITE_SCHEDULES_URL`) y haya red. La
+  fuente remota debe permitir CORS.
 - No hay widget nativo de Android ni notificación persistente con el estado
   actual; eso requiere código Kotlin y probarlo en un dispositivo.
 - SWR puede mostrar una actualización de horarios una carga tarde.

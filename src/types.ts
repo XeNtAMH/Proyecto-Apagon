@@ -83,6 +83,12 @@ export interface UserSettings {
   theme: Theme;
   notificationsEnabled: boolean;
   activeDeviceId: string | null;
+  /**
+   * URL HTTPS opcional desde la que se descargan los horarios. Si es `null` se
+   * usa `VITE_SCHEDULES_URL` (si se definió al compilar) o el JSON incluido.
+   * Permite actualizar el APK sin publicar una versión nueva.
+   */
+  schedulesUrl: string | null;
 }
 
 /**
@@ -110,4 +116,5 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: 'system',
   notificationsEnabled: false,
   activeDeviceId: null,
+  schedulesUrl: null,
 };

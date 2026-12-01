@@ -24,6 +24,9 @@ datos personales se guardan en el navegador.
   portapapeles si no está disponible).
 - Avisos locales configurables antes del apagón. En Android se programan hasta
   7 apagones encadenados.
+- **Fuente de horarios configurable**: en Ajustes puedes indicar una URL HTTPS
+  con horarios publicados, comprobarla a mano y ver cuándo se actualizó. En
+  Android permite actualizar los datos sin publicar un APK nuevo.
 - Exportación e importación de todos los datos en JSON. Antes de importar se
   exporta automáticamente una copia de seguridad. También se puede importar un
   JSON de horarios oficiales desde Ajustes.
@@ -123,17 +126,20 @@ como «ejemplo» y no como «oficial».
 Para publicar horarios reales:
 
 1. Sirve un JSON con el mismo formato en una URL HTTPS (GitHub Pages, Netlify,
-   un bucket estático…).
-2. Define `VITE_SCHEDULES_URL` antes del build. Sin esa variable se usa el JSON
-   empaquetado en `public/`. En Android el APK siempre lee el archivo
-   empaquetado: **no se actualiza solo** salvo que se configure esa URL y el
-   WebView tenga red.
-3. Mantén estable el `id` de cada circuito. Ese ID relaciona los datos con
+   un bucket estático…) **con CORS habilitado**.
+2. En la app, abre Ajustes > Fuente de horarios y pega la URL. También puedes
+   compilar con `VITE_SCHEDULES_URL`. La URL guardada tiene prioridad sobre la
+   compilada y, si no hay ninguna, se usa el `schedules.json` empaquetado.
+3. En Android la URL guardada sí se descarga con red: permite actualizar los
+   horarios sin instalar un APK nuevo. Sin conexión se conservan los datos de
+   IndexedDB.
+4. Mantén estable el `id` de cada circuito. Ese ID relaciona los datos con
    IndexedDB y con los puntos del mapa.
-4. Actualiza `updatedAt` a una fecha ISO 8601 posterior. La app solo aplica
+5. Actualiza `updatedAt` a una fecha ISO 8601 posterior. La app solo aplica
    datos remotos si son más recientes que los guardados.
-5. Si cambias los datos de ejemplo, sincroniza también
-   `src/data/fallbackSchedules.ts`; permite el primer arranque sin red.
+6. Si cambias los datos de ejemplo, sincroniza también
+   `src/data/fallbackSchedules.ts`; un test de coherencia comprueba que ambos
+   archivos siguen siendo idénticos.
 
 ```powershell
 # .env.local
@@ -183,8 +189,11 @@ oficiales con ese mismo ID, se reemplazan automáticamente.
   usa el respaldo incluido en el bundle.
 - Los datos ya guardados se pintan primero y la descarga se hace en segundo
   plano.
+- La URL de la fuente remota se guarda en los ajustes de IndexedDB y viaja en
+  los respaldos. Las direcciones sin HTTPS se rechazan (salvo localhost).
 - La sincronización se reintenta al recuperar conexión, al volver a la pestaña
-  y cada 6 horas.
+  y cada 6 horas. Ajustes > Fuente de horarios permite comprobarla a mano y
+  muestra el último error o la última comprobación correcta.
 - `schedules.json` se cachea con Stale-While-Revalidate. Por eso puede aparecer
   una versión anterior durante una carga y actualizarse en la siguiente.
 - Los ajustes se guardan en la misma base de datos; no se usa `localStorage`
@@ -357,28 +366,29 @@ tsconfig.sw.json
 ## Verificación realizada
 
 - `npm run typecheck`: correcto para la app y el Service Worker.
-- `npm test`: **103 tests en 9 archivos** con `TZ=America/Havana` como en el CI
-  (101 en local; los 2 de cambio de horario se omiten sin esa variable):
+- `npm test`: **117 tests en 10 archivos** con `TZ=America/Havana` como en el
+  CI (115 en local; los 2 de cambio de horario se omiten sin esa variable):
   - `schedule.test.ts`: 32 con `TZ=America/Havana` (30 en local: ventanas,
     medianoche, «sin datos», apagones encadenados, carga, formato y 2 de DST).
-  - `validation.test.ts`: 16 (tipos hostiles, límites, duplicados, municipio y
-    copia oficial).
+  - `validation.test.ts`: 21 (tipos hostiles, límites, duplicados, municipio,
+    copia oficial y URL de la fuente de horarios).
   - `deviceSearch.test.ts`: 18.
   - `circuitLookup.test.ts`: 11 (incluye 4 de Haversine).
-  - `circuitSearch.test.ts`: 9 (nombre, municipio, tildes y plurales).
+  - `circuitSearch.test.ts`: 10 (nombre, ID, municipio, tildes y plurales).
   - `devicePresets.test.ts`: 7.
+  - `api.test.ts`: 7 (prioridad de fuentes, subdirectorios y HTTPS).
   - `chargePlan.test.ts`: 4 (orden, reparto y equipos inválidos).
   - `scheduleShare.test.ts`: 3 (texto semanal, sin datos y por fechas).
-  - `dataConsistency.test.ts`: 3 (los IDs de `schedules.json` existen en los
-    puntos y los nombres coinciden).
+  - `dataConsistency.test.ts`: 4 (los IDs de `schedules.json` existen en los
+    puntos, los nombres coinciden y el respaldo offline es idéntico).
 - `npm run build`: correcto.
-- JavaScript inicial: 207.13 kB minificado → **66.71 kB gzip**, por debajo del
+- JavaScript inicial: 208.56 kB minificado → **67.16 kB gzip**, por debajo del
   límite de 90 kB. Leaflet no forma parte del bundle inicial.
 - Chunks bajo demanda: Leaflet 149.90 kB → **43.48 kB gzip** (CSS 6.46 kB gzip),
   catálogo de equipos 96.71 kB → 15.73 kB gzip, Dispositivos 16.20 kB → 5.03 kB
-  gzip, Mi circuito 12.64 kB → 4.82 kB gzip, Circuito 12.77 kB → 4.17 kB gzip y
-  Ajustes 11.23 kB → 3.83 kB gzip.
-- Precache del Service Worker: 29 entradas (529.53 KiB). Leaflet, su CSS y los
+  gzip, Mi circuito 12.66 kB → 4.83 kB gzip, Circuito 12.90 kB → 4.22 kB gzip y
+  Ajustes 14.16 kB → 4.67 kB gzip.
+- Precache del Service Worker: 29 entradas (533.93 KiB). Leaflet, su CSS y los
   puntos de circuitos quedan fuera.
 - Catálogo de equipos: 1.003 equipos en una única copia generada,
   `src/data/devices.generated.ts`, que viaja en el chunk bajo demanda.
@@ -429,19 +439,22 @@ Después publica el contenido de `dist/`. Verifica que `schedules.json` y
    `official-schedules`.
 4. Activar Offline y hacer una recarga fuerte.
 5. Probar cambio de circuito, guardado, recarga y exportación/importación.
-6. Probar el buscador de circuitos por nombre y municipio, y el mapa sin
+6. Probar el buscador de circuitos por nombre, municipio e ID, y el mapa sin
    conexión (debe avisar de que las teselas no se verán).
-7. Probar la instalación y los avisos con permiso concedido. En Android,
+7. Publicar un JSON de prueba con otra fecha `updatedAt`, pegarlo en Ajustes >
+   Fuente de horarios y comprobar que se aplica (o que avisa del error de CORS).
+8. Probar la instalación y los avisos con permiso concedido. En Android,
    comprobar también el permiso de alarmas exactas y la ubicación.
-8. Revisar Lighthouse y la consola sin errores.
+9. Revisar Lighthouse y la consola sin errores.
 
 ## Limitaciones conocidas
 
 - Los horarios incluidos son de ejemplo. La app no se conecta a la empresa
   eléctrica ni interpreta textos de Telegram/Facebook.
-- En Android, el APK lee los horarios empaquetados salvo que se configure
-  `VITE_SCHEDULES_URL` y haya red; publicar un APK nuevo es la vía normal para
-  actualizar la demo.
+- En Android, el APK usa los horarios empaquetados hasta que se configure una
+  URL en Ajustes > Fuente de horarios (o `VITE_SCHEDULES_URL` al compilar) y
+  haya red. Sin esa fuente, la vía normal para actualizar la demo es publicar
+  un APK nuevo.
 - Los avisos locales no equivalen a push con un backend; en la web la entrega
   exacta en segundo plano depende del navegador y de que la app se abra.
 - El cálculo de carga es orientativo: parte de batería vacía, usa 3.7 V cuando

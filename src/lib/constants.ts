@@ -8,6 +8,9 @@ export const SCHEDULE_STALE_DAYS = 14;
 /** Avisos encadenados que se programan en Android. */
 export const MAX_NATIVE_OUTAGE_NOTIFICATIONS = 7;
 
+/** Longitud máxima de la URL de horarios configurada desde Ajustes. */
+export const MAX_SCHEDULES_URL_LENGTH = 2_048;
+
 /** Límites defensivos para respaldos importados. */
 export const MAX_BACKUP_CIRCUITS = 500;
 export const MAX_BACKUP_DEVICES = 500;

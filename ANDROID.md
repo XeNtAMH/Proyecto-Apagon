@@ -30,10 +30,11 @@ configurado.
   de Apple Developer. Para iPhone queda la opción de instalar la PWA con Safari
   > Compartir > Añadir a pantalla de inicio.
 - Un APK `debug` sirve para instalar y probar, no para publicar en Play Store.
-- En el APK, los horarios oficiales de `public/schedules.json` quedan
-  empaquetados. No habrá actualizaciones remotas salvo que más adelante se
-  configure una URL real en `src/lib/api.ts` o se publique una nueva versión del
-  APK.
+- En el APK, los horarios de `public/schedules.json` quedan empaquetados y
+  sirven de respaldo sin red. Para actualizarlos sin publicar otro APK, configura
+  una URL HTTPS en **Ajustes > Fuente de horarios** (o define
+  `VITE_SCHEDULES_URL` al compilar). El servidor debe permitir CORS y publicar
+  un `updatedAt` posterior; si no hay red, se conservan los datos guardados.
 - El Service Worker de la PWA no se usará como mecanismo principal dentro del
   APK. El shell ya está empaquetado y las notificaciones serán nativas.
 

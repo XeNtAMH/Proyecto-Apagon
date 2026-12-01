@@ -18,6 +18,7 @@ import {
   MAX_INTERVALS_PER_DAY,
   MAX_LEAD_MINUTES,
   MAX_OFFICIAL_CIRCUITS,
+  MAX_SCHEDULES_URL_LENGTH,
 } from './constants';
 import { parseDateKey } from './dates';
 import { createEmptyWeeklySchedule, isValidTime } from './schedule';
@@ -45,6 +46,8 @@ export interface BackupBundle {
   devices: Device[];
   settings: UserSettings;
   lastScheduleUpdate: string | null;
+  /** Opcional para respaldos antiguos: si ya eran datos de ejemplo. */
+  schedulesAreDemo?: boolean;
 }
 
 type UnknownRecord = Record<string, unknown>;
@@ -62,6 +65,54 @@ function cleanText(value: unknown, maxLength: number): string | null {
 
 function cleanId(value: unknown): string | null {
   return cleanText(value, 200);
+}
+
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]'
+  );
+}
+
+/**
+ * Normaliza la URL de la fuente de horarios. Solo se acepta HTTPS (o HTTP en
+ * localhost para desarrollo) y se descartan credenciales embebidas. Devuelve
+ * `null` si la URL no es segura o no tiene un formato válido.
+ */
+export function normalizeSchedulesUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+
+  const text = value.trim();
+  if (!text || text.length > MAX_SCHEDULES_URL_LENGTH) return null;
+
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+
+  const secure =
+    url.protocol === 'https:' ||
+    (url.protocol === 'http:' && isLocalHostname(url.hostname));
+  if (!secure) return null;
+  if (url.username || url.password) return null;
+
+  return url.toString();
+}
+
+function parseSchedulesUrl(
+  value: unknown,
+  fallback: string | null,
+): string | null {
+  // `undefined` (respaldo antiguo) y `null` (fuente incluida) son válidos.
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') return fallback;
+
+  const text = value.trim();
+  if (!text) return null;
+  return normalizeSchedulesUrl(text) ?? fallback;
 }
 
 function parseInterval(value: unknown): Interval | null {
@@ -265,12 +316,18 @@ export function parseUserSettings(
         ? null
         : fallback.activeDeviceId;
 
+  const schedulesUrl = parseSchedulesUrl(
+    value.schedulesUrl,
+    fallback.schedulesUrl,
+  );
+
   return {
     selectedCircuitId,
     notificationLeadMinutes: lead,
     theme,
     notificationsEnabled,
     activeDeviceId,
+    schedulesUrl,
   };
 }
 
@@ -376,5 +433,9 @@ export function parseBackupBundle(value: unknown): BackupBundle {
     devices: devices as Device[],
     settings: parseUserSettings(value.settings),
     lastScheduleUpdate,
+    schedulesAreDemo:
+      typeof value.schedulesAreDemo === 'boolean'
+        ? value.schedulesAreDemo
+        : undefined,
   };
 }
