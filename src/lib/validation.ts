@@ -21,6 +21,7 @@ import {
   MAX_SCHEDULES_URL_LENGTH,
 } from './constants';
 import { parseDateKey } from './dates';
+import { cleanText, isRecord, type UnknownRecord } from './guards';
 import { createEmptyWeeklySchedule, isValidTime } from './schedule';
 
 export interface OfficialCircuitData {
@@ -48,19 +49,6 @@ export interface BackupBundle {
   lastScheduleUpdate: string | null;
   /** Opcional para respaldos antiguos: si ya eran datos de ejemplo. */
   schedulesAreDemo?: boolean;
-}
-
-type UnknownRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is UnknownRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function cleanText(value: unknown, maxLength: number): string | null {
-  if (typeof value !== 'string') return null;
-  const text = value.trim();
-  if (!text || text.length > maxLength) return null;
-  return text;
 }
 
 function cleanId(value: unknown): string | null {

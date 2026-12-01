@@ -4,6 +4,8 @@
  * solo cuando se abre el mapa o se pulsa «Usar mi ubicación».
  */
 
+import { cleanText, isFiniteNumber, isRecord } from './guards';
+
 export interface CircuitPoint {
   lat: number;
   lng: number;
@@ -55,21 +57,6 @@ export function haversineDistanceMeters(
       Math.sin(deltaLng / 2) ** 2;
   const angularDistance = 2 * Math.asin(Math.min(1, Math.sqrt(a)));
   return EARTH_RADIUS_METERS * angularDistance;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-function cleanText(value: unknown, maxLength = 200): string | null {
-  if (typeof value !== 'string') return null;
-  const text = value.trim();
-  if (!text || text.length > maxLength) return null;
-  return text;
 }
 
 /**
