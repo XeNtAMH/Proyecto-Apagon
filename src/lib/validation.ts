@@ -4,12 +4,21 @@ import type {
   DateSchedule,
   Device,
   Interval,
+  OfficialCircuitSnapshot,
   Theme,
   UserSettings,
   Weekday,
   WeeklySchedule,
 } from '../types';
 import { DEFAULT_USER_SETTINGS, WEEKDAYS } from '../types';
+import {
+  MAX_BACKUP_CIRCUITS,
+  MAX_BACKUP_DEVICES,
+  MAX_DATE_ENTRIES,
+  MAX_INTERVALS_PER_DAY,
+  MAX_LEAD_MINUTES,
+  MAX_OFFICIAL_CIRCUITS,
+} from './constants';
 import { parseDateKey } from './dates';
 import { createEmptyWeeklySchedule, isValidTime } from './schedule';
 
@@ -17,11 +26,14 @@ export interface OfficialCircuitData {
   id: string;
   name: string;
   schedule: CircuitSchedule;
+  municipality?: string;
 }
 
 export interface OfficialSchedulesFile {
   version: number;
   updatedAt: string;
+  /** `true` mientras los datos publicados sean de ejemplo, no reales. */
+  demo: boolean;
   circuits: OfficialCircuitData[];
 }
 
@@ -54,18 +66,19 @@ function cleanId(value: unknown): string | null {
 
 function parseInterval(value: unknown): Interval | null {
   if (!isRecord(value)) return null;
-  if (!isValidTime(value.start as string) || !isValidTime(value.end as string)) {
+  // `isValidTime` ya comprueba typeof, pero se deja explícito para que la
+  // intención quede clara y no se reintroduzca la coerción de RegExp.test.
+  if (typeof value.start !== 'string' || typeof value.end !== 'string') {
     return null;
   }
+  if (!isValidTime(value.start) || !isValidTime(value.end)) return null;
 
-  return {
-    start: value.start as string,
-    end: value.end as string,
-  };
+  return { start: value.start, end: value.end };
 }
 
 function parseIntervals(value: unknown): Interval[] | null {
   if (!Array.isArray(value)) return null;
+  if (value.length > MAX_INTERVALS_PER_DAY) return null;
 
   const intervals = value.map(parseInterval);
   if (intervals.some((interval) => interval === null)) return null;
@@ -86,12 +99,16 @@ function parseWeeklySchedule(value: UnknownRecord): WeeklySchedule | null {
 }
 
 function parseDateSchedules(value: unknown[]): DateSchedule[] | null {
+  if (value.length > MAX_DATE_ENTRIES) return null;
+
   const entries: DateSchedule[] = [];
+  const dates = new Set<string>();
 
   for (const rawEntry of value) {
     if (!isRecord(rawEntry)) return null;
     const date = cleanText(rawEntry.date, 10);
-    if (!date || !parseDateKey(date)) return null;
+    if (!date || !parseDateKey(date) || dates.has(date)) return null;
+    dates.add(date);
 
     const intervals = parseIntervals(rawEntry.intervals);
     if (!intervals) return null;
@@ -108,6 +125,20 @@ export function parseSchedule(value: unknown): CircuitSchedule | null {
   return parseWeeklySchedule(value);
 }
 
+function parseOfficialSnapshot(
+  value: unknown,
+): OfficialCircuitSnapshot | undefined {
+  if (!isRecord(value)) return undefined;
+  const schedule = parseSchedule(value.schedule);
+  if (!schedule) return undefined;
+  const updatedAt =
+    typeof value.updatedAt === 'string' &&
+    !Number.isNaN(Date.parse(value.updatedAt))
+      ? value.updatedAt
+      : undefined;
+  return { schedule, updatedAt };
+}
+
 function parseCircuit(value: unknown): Circuit | null {
   if (!isRecord(value)) return null;
 
@@ -117,7 +148,9 @@ function parseCircuit(value: unknown): Circuit | null {
   if (!id || !name || !schedule) return null;
 
   const source =
-    value.source === 'official' || value.source === 'user'
+    value.source === 'official' ||
+    value.source === 'user' ||
+    value.source === 'placeholder'
       ? value.source
       : undefined;
   const updatedAt =
@@ -125,8 +158,19 @@ function parseCircuit(value: unknown): Circuit | null {
     !Number.isNaN(Date.parse(value.updatedAt))
       ? value.updatedAt
       : undefined;
+  const municipality =
+    cleanText(value.municipality, 120) ?? undefined;
+  const officialSnapshot = parseOfficialSnapshot(value.officialSnapshot);
 
-  return { id, name, schedule, source, updatedAt };
+  return {
+    id,
+    name,
+    schedule,
+    source,
+    updatedAt,
+    municipality,
+    officialSnapshot,
+  };
 }
 
 function parseDevice(value: unknown): Device | null {
@@ -198,7 +242,10 @@ export function parseUserSettings(
   const lead =
     typeof value.notificationLeadMinutes === 'number' &&
     Number.isFinite(value.notificationLeadMinutes)
-      ? Math.min(1440, Math.max(0, Math.round(value.notificationLeadMinutes)))
+      ? Math.min(
+          MAX_LEAD_MINUTES,
+          Math.max(0, Math.round(value.notificationLeadMinutes)),
+        )
       : fallback.notificationLeadMinutes;
 
   const validThemes: Theme[] = ['light', 'dark', 'system'];
@@ -218,24 +265,12 @@ export function parseUserSettings(
         ? null
         : fallback.activeDeviceId;
 
-  const circuitPending =
-    typeof value.circuitPending === 'boolean'
-      ? value.circuitPending
-      : fallback.circuitPending;
-
-  const address =
-    typeof value.address === 'string'
-      ? (cleanText(value.address, 160) ?? undefined)
-      : fallback.address;
-
   return {
     selectedCircuitId,
     notificationLeadMinutes: lead,
     theme,
     notificationsEnabled,
     activeDeviceId,
-    circuitPending,
-    address,
   };
 }
 
@@ -260,6 +295,10 @@ export function parseOfficialSchedules(value: unknown): OfficialSchedulesFile {
     throw new Error('Faltan versión, fecha de actualización o circuitos.');
   }
 
+  if (value.circuits.length > MAX_OFFICIAL_CIRCUITS) {
+    throw new Error('El archivo de horarios contiene demasiados circuitos.');
+  }
+
   const circuits: OfficialCircuitData[] = [];
   for (const rawCircuit of value.circuits) {
     const circuit = parseCircuit(rawCircuit);
@@ -271,6 +310,7 @@ export function parseOfficialSchedules(value: unknown): OfficialSchedulesFile {
       id: circuit.id,
       name: circuit.name,
       schedule: circuit.schedule,
+      municipality: circuit.municipality,
     });
   }
 
@@ -279,6 +319,7 @@ export function parseOfficialSchedules(value: unknown): OfficialSchedulesFile {
   return {
     version: 1,
     updatedAt: value.updatedAt,
+    demo: value.demo === true,
     circuits,
   };
 }
@@ -292,14 +333,25 @@ export function parseBackupBundle(value: unknown): BackupBundle {
     throw new Error('La versión del respaldo no es compatible.');
   }
 
+  if (value.circuits.length > MAX_BACKUP_CIRCUITS) {
+    throw new Error(
+      `El respaldo contiene demasiados circuitos (máximo ${MAX_BACKUP_CIRCUITS}).`,
+    );
+  }
+
   const circuits = value.circuits.map(parseCircuit);
   if (circuits.some((circuit) => circuit === null)) {
     throw new Error('El respaldo contiene circuitos inválidos.');
   }
 
-  const devices = Array.isArray(value.devices)
-    ? value.devices.map(parseDevice)
-    : [];
+  const rawDevices = Array.isArray(value.devices) ? value.devices : [];
+  if (rawDevices.length > MAX_BACKUP_DEVICES) {
+    throw new Error(
+      `El respaldo contiene demasiados dispositivos (máximo ${MAX_BACKUP_DEVICES}).`,
+    );
+  }
+
+  const devices = rawDevices.map(parseDevice);
   if (devices.some((device) => device === null)) {
     throw new Error('El respaldo contiene dispositivos inválidos.');
   }

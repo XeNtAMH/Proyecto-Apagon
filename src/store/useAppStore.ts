@@ -7,15 +7,18 @@ import {
   getAllCircuits,
   getAllDevices,
   getLastScheduleUpdate,
+  getStoredSchedulesAreDemo,
   getStoredSettings,
   putCircuit,
   putCircuits,
   putDevice,
+  replaceAllData,
   replaceCircuits,
-  replaceDevices,
   saveSettings,
   setLastScheduleUpdate,
+  setStoredSchedulesAreDemo,
 } from '../lib/db';
+import { createId } from '../lib/id';
 import { createEmptyWeeklySchedule } from '../lib/schedule';
 import {
   parseUserSettings,
@@ -38,6 +41,8 @@ interface AppStore {
   devices: Device[];
   settings: UserSettings;
   lastScheduleUpdate: string | null;
+  /** Los horarios publicados son de ejemplo, no datos reales verificados. */
+  schedulesAreDemo: boolean;
   syncing: boolean;
   hydrate: () => Promise<void>;
   refreshSchedules: () => Promise<void>;
@@ -45,15 +50,11 @@ interface AppStore {
   createCircuit: () => Promise<Circuit>;
   saveCircuit: (circuit: Circuit) => Promise<void>;
   deleteCircuit: (id: string) => Promise<void>;
+  restoreOfficialCircuit: (id: string) => Promise<boolean>;
   saveDevice: (device: Device) => Promise<void>;
   deleteDevice: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
-  setCircuitChoice: (choice: {
-    circuitId?: string;
-    pending: boolean;
-    address?: string;
-  }) => Promise<void>;
-  /** Guarda el circuito obtenido por geolocalización. */
+  /** Guarda el circuito obtenido por geolocalización o por el buscador. */
   selectLocatedCircuit: (choice: {
     circuitId: string;
     circuitName: string;
@@ -65,13 +66,6 @@ interface AppStore {
 
 let hydrationPromise: Promise<void> | null = null;
 
-function createId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 function getErrorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
@@ -80,6 +74,10 @@ function getErrorMessage(error: unknown): string {
 
 function isUserCircuit(circuit: Circuit): boolean {
   return circuit.source !== 'official';
+}
+
+function isEditedOfficialCircuit(circuit: Circuit): boolean {
+  return circuit.source !== 'official' && circuit.source !== 'placeholder';
 }
 
 function normalizeSettings(
@@ -118,13 +116,46 @@ function mergeOfficialCircuits(
   localCircuits: Circuit[],
   file: OfficialSchedulesFile,
 ): Circuit[] {
-  const userCircuits = localCircuits.filter(isUserCircuit);
-  const userIds = new Set(userCircuits.map((circuit) => circuit.id));
-  const officialCircuits = seedFromFile(file).filter(
-    (circuit) => !userIds.has(circuit.id),
+  const officialCircuits = seedFromFile(file);
+  const officialById = new Map(
+    officialCircuits.map((circuit) => [circuit.id, circuit]),
   );
+  const merged: Circuit[] = [];
+  const usedIds = new Set<string>();
 
-  return [...officialCircuits, ...userCircuits];
+  for (const local of localCircuits) {
+    const official = officialById.get(local.id);
+
+    if (isEditedOfficialCircuit(local)) {
+      // Las ediciones reales del usuario se conservan, pero se refresca la
+      // copia oficial para que «Restaurar horario oficial» use lo último.
+      merged.push(
+        official
+          ? {
+              ...local,
+              officialSnapshot: {
+                schedule: official.schedule,
+                updatedAt: official.updatedAt,
+              },
+            }
+          : local,
+      );
+      usedIds.add(local.id);
+      continue;
+    }
+
+    // Los placeholders del mapa sí se reemplazan por datos oficiales.
+    if (local.source === 'placeholder') {
+      merged.push(official ?? local);
+      usedIds.add(local.id);
+    }
+  }
+
+  for (const official of officialCircuits) {
+    if (!usedIds.has(official.id)) merged.push(official);
+  }
+
+  return merged;
 }
 
 export const useAppStore = create<AppStore>()((set, get) => ({
@@ -134,6 +165,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   devices: [],
   settings: { ...DEFAULT_USER_SETTINGS },
   lastScheduleUpdate: null,
+  schedulesAreDemo: true,
   syncing: false,
 
   hydrate: async () => {
@@ -144,16 +176,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       set({ hydration: 'loading', hydrationError: null });
 
       try {
-        const [storedCircuits, devices, storedSettings, storedLastUpdate] =
+        const [storedCircuits, devices, storedSettings, storedLastUpdate, storedDemo] =
           await Promise.all([
             getAllCircuits(),
             getAllDevices(),
             getStoredSettings(),
             getLastScheduleUpdate(),
+            getStoredSchedulesAreDemo(),
           ]);
 
         let circuits = storedCircuits;
         let lastUpdate = storedLastUpdate ?? null;
+        let schedulesAreDemo = storedDemo ?? get().schedulesAreDemo;
 
         // Primer arranque sin datos: intenta red y, si falla, usa el respaldo local.
         if (circuits.length === 0) {
@@ -166,8 +200,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
           circuits = seedFromFile(scheduleFile);
           lastUpdate = scheduleFile.updatedAt;
+          schedulesAreDemo = scheduleFile.demo;
           await putCircuits(circuits);
           await setLastScheduleUpdate(lastUpdate);
+          await setStoredSchedulesAreDemo(schedulesAreDemo);
         }
 
         const settings = normalizeSettings(storedSettings, circuits, devices);
@@ -178,6 +214,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           devices,
           settings,
           lastScheduleUpdate: lastUpdate,
+          schedulesAreDemo,
           hydration: 'ready',
           hydrationError: null,
         });
@@ -212,6 +249,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         Number.isFinite(currentTimestamp) &&
         remoteTimestamp <= currentTimestamp
       ) {
+        if (get().schedulesAreDemo !== remote.demo) {
+          set({ schedulesAreDemo: remote.demo });
+          await setStoredSchedulesAreDemo(remote.demo);
+        }
         return;
       }
 
@@ -224,12 +265,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
       await replaceCircuits(circuits);
       await setLastScheduleUpdate(remote.updatedAt);
+      await setStoredSchedulesAreDemo(remote.demo);
       await saveSettings(settings);
 
       set({
         circuits,
         settings,
         lastScheduleUpdate: remote.updatedAt,
+        schedulesAreDemo: remote.demo,
       });
     } catch {
       // Sin conexión o caché fría: se conservan los datos de IndexedDB.
@@ -242,7 +285,6 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const settings = {
       ...get().settings,
       selectedCircuitId: id,
-      circuitPending: false,
     };
     await saveSettings(settings);
     set({ settings });
@@ -272,7 +314,6 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const settings = {
       ...get().settings,
       selectedCircuitId: circuit.id,
-      circuitPending: false,
     };
     await saveSettings(settings);
     set({ circuits, settings });
@@ -280,11 +321,24 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   saveCircuit: async (circuit) => {
+    const previous = get().circuits.find((item) => item.id === circuit.id);
     const saved: Circuit = {
       ...circuit,
       source: 'user',
       updatedAt: new Date().toISOString(),
     };
+
+    // Al editar un circuito oficial se conserva una copia del original para
+    // poder restaurarlo sin conexión.
+    if (previous?.source === 'official') {
+      saved.officialSnapshot = {
+        schedule: previous.schedule,
+        updatedAt: previous.updatedAt,
+      };
+    } else if (previous?.officialSnapshot) {
+      saved.officialSnapshot = previous.officialSnapshot;
+    }
+
     await putCircuit(saved);
 
     const exists = get().circuits.some((item) => item.id === saved.id);
@@ -325,6 +379,36 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     set({ circuits, settings });
   },
 
+  restoreOfficialCircuit: async (id) => {
+    const circuit = get().circuits.find((item) => item.id === id);
+    if (!circuit?.officialSnapshot) return false;
+
+    const restored: Circuit = {
+      id: circuit.id,
+      name: circuit.name,
+      schedule: circuit.officialSnapshot.schedule,
+      source: 'official',
+      updatedAt:
+        circuit.officialSnapshot.updatedAt ?? new Date().toISOString(),
+      municipality: circuit.municipality,
+    };
+
+    await putCircuit(restored);
+    const circuits = get().circuits.map((item) =>
+      item.id === id ? restored : item,
+    );
+    const settings = {
+      ...get().settings,
+      selectedCircuitId: settingsCircuitIdFallback(
+        get().settings.selectedCircuitId,
+        circuits,
+      ),
+    };
+    await saveSettings(settings);
+    set({ circuits, settings });
+    return true;
+  },
+
   saveDevice: async (device) => {
     await putDevice(device);
     const exists = get().devices.some((item) => item.id === device.id);
@@ -362,51 +446,35 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     set({ settings });
   },
 
-  setCircuitChoice: async ({ circuitId, pending, address }) => {
-    const current = get().settings;
-    if (
-      circuitId &&
-      !get().circuits.some((circuit) => circuit.id === circuitId)
-    ) {
-      throw new Error('Ese circuito ya no está disponible.');
-    }
-
-    const settings = parseUserSettings(
-      {
-        ...current,
-        selectedCircuitId: circuitId ?? current.selectedCircuitId,
-        circuitPending: pending,
-        ...(address === undefined ? {} : { address }),
-      },
-      DEFAULT_USER_SETTINGS,
-    );
-    await saveSettings(settings);
-    set({ settings });
-  },
-
   selectLocatedCircuit: async ({ circuitId, circuitName, municipality }) => {
     let circuits = get().circuits;
+    const existing = circuits.find((circuit) => circuit.id === circuitId);
 
-    // Los horarios oficiales todavía pueden no incluir este circuito. Se crea
-    // un registro local sin horario para conservar la elección entre
-    // sincronizaciones; el usuario puede completar las ventanas con luz.
-    if (!circuits.some((circuit) => circuit.id === circuitId)) {
+    if (!existing) {
+      // El horario oficial todavía puede no incluir este circuito. El registro
+      // se marca como placeholder para que los datos oficiales lo reemplacen
+      // cuando lleguen, sin confundirlo con una edición real del usuario.
       const circuit: Circuit = {
         id: circuitId,
         name: circuitName,
         schedule: createEmptyWeeklySchedule(),
-        source: 'user',
+        source: 'placeholder',
         municipality,
         updatedAt: new Date().toISOString(),
       };
       await putCircuit(circuit);
       circuits = [...circuits, circuit];
+    } else if (existing.source === 'placeholder' && municipality) {
+      const updated: Circuit = { ...existing, municipality };
+      await putCircuit(updated);
+      circuits = circuits.map((circuit) =>
+        circuit.id === circuitId ? updated : circuit,
+      );
     }
 
     const settings = {
       ...get().settings,
       selectedCircuitId: circuitId,
-      circuitPending: false,
     };
     await saveSettings(settings);
     set({ circuits, settings });
@@ -421,12 +489,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const lastScheduleUpdate =
       bundle.lastScheduleUpdate ?? get().lastScheduleUpdate;
 
-    await replaceCircuits(bundle.circuits);
-    await replaceDevices(bundle.devices);
-    await saveSettings(settings);
-    if (lastScheduleUpdate) {
-      await setLastScheduleUpdate(lastScheduleUpdate);
-    }
+    // Una sola transacción: si falla a mitad no quedan circuitos nuevos con
+    // dispositivos viejos (ni al contrario).
+    await replaceAllData({
+      circuits: bundle.circuits,
+      devices: bundle.devices,
+      settings,
+      lastScheduleUpdate,
+    });
 
     set({
       circuits: bundle.circuits,

@@ -7,15 +7,20 @@ datos personales se guardan en el navegador.
 
 ## Funcionalidades
 
-- Estado actual **CON LUZ / SIN LUZ** y cuenta regresiva en tiempo real.
+- Estado actual **CON LUZ / SIN LUZ / SIN DATOS** y cuenta regresiva en tiempo real.
+  «SIN DATOS» significa que todavía no hay horario para el circuito: la app no
+  lo presenta como un apagón.
 - Próximo apagón y las siguientes ventanas de carga.
 - Varios circuitos con horario semanal o con fechas específicas.
-- Asistente «Mi circuito» por provincia, municipio y zona, con geolocalización
-  opcional y dirección de referencia guardada solo en el dispositivo.
+- «Mi circuito» con dos caminos: buscador por nombre o municipio (funciona sin
+  conexión una vez cargados los puntos) y mapa Leaflet con geolocalización
+  opcional. La búsqueda geográfica es local, con un radio de 15 km.
 - Catálogo de dispositivos por categoría y modelo, con cálculo de carga para
   power banks, UPS, laptops y otros equipos.
-- Avisos locales configurables antes del apagón.
-- Exportación e importación de todos los datos en JSON.
+- Avisos locales configurables antes del apagón. En Android se programan hasta
+  7 apagones encadenados.
+- Exportación e importación de todos los datos en JSON. Antes de importar se
+  exporta automáticamente una copia de seguridad.
 - Temas claro, oscuro y automático.
 - Funcionamiento sin conexión después de la primera visita.
 - Interfaz usable desde 320 px, con controles de al menos 44 × 44 px.
@@ -26,8 +31,8 @@ datos personales se guardan en el navegador.
 - Vite 7.
 - Zustand para el estado global.
 - IndexedDB mediante `idb`.
-- Vitest para el motor de horarios, el catálogo, la búsqueda Haversine y el
-  índice geográfico.
+- Vitest para el motor de horarios, la validación de respaldos, el catálogo, la
+  búsqueda de circuitos y la búsqueda Haversine.
 - `vite-plugin-pwa` con `injectManifest` y Workbox.
 - CSS puro, sin framework de estilos ni librería de iconos.
 
@@ -67,8 +72,9 @@ sin conexión desde DevTools > Network > Offline.
 | `npm run typecheck` | Comprueba la app y el Service Worker con TypeScript. |
 | `npm test` | Ejecuta los tests una vez. |
 | `npm run test:watch` | Ejecuta Vitest en modo interactivo. |
-| `npm run build` | Typecheck y build de producción con la PWA (regenera antes el índice geográfico). |
+| `npm run build` | Typecheck y build de producción con la PWA. |
 | `npm run catalog:build` | Regenera `public/data/devices.json` y el respaldo desde `catalog/raw`. |
+| `npm run geo:points` | Descarga y valida `public/geo/circuits-points.json`; aborta si el resultado empeora. |
 | `npm run preview` | Sirve el contenido de `dist/` para probar la PWA. |
 
 ## Cómo se interpretan los horarios
@@ -97,19 +103,33 @@ lista de fechas específicas:
 
 Todas las horas se interpretan en la zona horaria local del dispositivo.
 
-## Datos oficiales
+## Datos de horarios
 
-La fuente remota de ejemplo es `public/schedules.json`. Para actualizarla:
+`public/schedules.json` contiene **tres circuitos de ejemplo** y está marcado con
+`"demo": true`. Sus IDs (`1233`, `1242`, `1227`) coinciden con puntos reales de
+`public/geo/circuits-points.json`, de modo que el buscador y el mapa llevan a
+horarios que existen. Aun así, los horarios son inventados: la app los etiqueta
+como «ejemplo» y no como «oficial».
 
-1. Mantén estable el `id` de cada circuito. Ese ID relaciona los datos remotos
-   con IndexedDB.
-2. Modifica los horarios cuando sea necesario.
-3. Actualiza `updatedAt` a una fecha ISO 8601 posterior, por ejemplo
-   `2026-11-20T12:00:00.000Z`. La app solo aplica datos remotos si son más
-   recientes que los guardados.
-4. Si cambias los datos de ejemplo, sincroniza también
-   `src/data/fallbackSchedules.ts`; ese archivo permite el primer arranque sin
-   red.
+Para publicar horarios reales:
+
+1. Sirve un JSON con el mismo formato en una URL HTTPS (GitHub Pages, Netlify,
+   un bucket estático…).
+2. Define `VITE_SCHEDULES_URL` antes del build. Sin esa variable se usa el JSON
+   empaquetado en `public/`. En Android el APK siempre lee el archivo
+   empaquetado: **no se actualiza solo** salvo que se configure esa URL y el
+   WebView tenga red.
+3. Mantén estable el `id` de cada circuito. Ese ID relaciona los datos con
+   IndexedDB y con los puntos del mapa.
+4. Actualiza `updatedAt` a una fecha ISO 8601 posterior. La app solo aplica
+   datos remotos si son más recientes que los guardados.
+5. Si cambias los datos de ejemplo, sincroniza también
+   `src/data/fallbackSchedules.ts`; permite el primer arranque sin red.
+
+```powershell
+# .env.local
+VITE_SCHEDULES_URL=https://tu-usuario.github.io/horarios/schedules.json
+```
 
 Estructura mínima:
 
@@ -117,10 +137,12 @@ Estructura mínima:
 {
   "version": 1,
   "updatedAt": "2026-11-20T12:00:00.000Z",
+  "demo": false,
   "circuits": [
     {
-      "id": "c-centro-01",
-      "name": "Centro · C-01",
+      "id": "1233",
+      "name": "PD 1081",
+      "municipality": "San Juan y Martinez",
       "schedule": {
         "monday": [{ "start": "10:30", "end": "14:00" }],
         "tuesday": [],
@@ -136,9 +158,14 @@ Estructura mínima:
 ```
 
 Al editar un circuito oficial, la app crea una copia personal
-(`source: "user"`). Las actualizaciones oficiales no sobrescriben esa copia y
-los circuitos oficiales originales no se pueden borrar. Los circuitos creados
-por el usuario sí se pueden eliminar.
+(`source: "user"`) y guarda el original en `officialSnapshot`. Las
+actualizaciones oficiales no sobrescriben esa copia, pero el botón «Restaurar
+horario oficial» permite volver al último horario publicado. Los circuitos
+oficiales originales no se pueden borrar; los creados por el usuario, sí.
+
+Los circuitos elegidos en el mapa o el buscador se guardan como
+`source: "placeholder"` mientras no tengan horario. Cuando lleguen datos
+oficiales con ese mismo ID, se reemplazan automáticamente.
 
 ## Persistencia y sincronización
 
@@ -192,70 +219,95 @@ solo como referencia.
 La ruta `#/mi-circuito` ayuda a identificar el circuito sin saber su código.
 Hay dos formas de elegir y la selección se guarda en IndexedDB:
 
-- **Elegir por lista**: provincia → municipio → zona. Los datos salen de
-  `public/geo/circuits-index.json`, que incluye las 15 provincias y la Isla de
-  la Juventud. Los municipios y zonas se derivan de los campos opcionales
-  `province` y `municipality` de `schedules.json`; si faltan, se agrupan bajo
-  «Sin provincia» / «Sin municipio». No se inventan ubicaciones.
+- **Buscar por nombre o municipio**: buscador sobre
+  `public/geo/circuits-points.json` con normalización de tildes, mayúsculas y
+  plurales. Incluye filtro por municipio y funciona con lector de pantalla; es
+  la alternativa accesible al mapa y la más útil sin conexión.
 - **Buscar en el mapa**: Leaflet se importa dinámicamente solo al abrir esta
   opción (`import('leaflet')`) y no entra en el precache. Al tocar el mapa o
-  pulsar «Usar mi ubicación actual» se busca el circuito más cercano.
-- La búsqueda usa `src/lib/circuitLookup.ts`: descarga perezosa de
-  `public/geo/circuits-points.json` (~6.855 puntos), caché en memoria y la
-  fórmula de Haversine escrita en TypeScript, sin dependencias externas. El
-  fetch solo ocurre al abrir el mapa, nunca en el arranque de la app.
-- Si el punto más cercano está a 5 km o menos, se muestra «Tu circuito es:
-  [nombre] (Municipio: [municipio])» y el botón «Guardar mi circuito». Si está
-  más lejos, se pide usar la lista manual.
-- Al guardar se persiste el `circuitId` en IndexedDB (ajustes) y se vuelve a
-  Inicio. Si los horarios oficiales todavía no incluyen ese circuito, se crea
-  un registro local sin ventanas de luz para conservar la elección; el usuario
-  puede completar el horario desde la pantalla del circuito.
-- El JSON de puntos no se precachea: el Service Worker lo guarda con
-  `CacheFirst` la primera vez que se usa, de modo que las siguientes búsquedas
-  funcionan sin conexión.
-- La dirección es opcional, se guarda en IndexedDB y no se usa para calcular la
-  zona. «Buscar mi dirección» es una acción aparte con consentimiento explícito
-  para consultar Nominatim; si falla, el flujo principal no se ve afectado.
+  pulsar «Usar mi ubicación actual» se busca el circuito más cercano con la
+  fórmula de Haversine escrita en TypeScript.
+- La descarga de `public/geo/circuits-points.json` (~6.855 puntos y 1.286
+  circuitos) es perezosa: solo al abrir el mapa o el buscador, nunca en el
+  arranque. El Service Worker la guarda con `CacheFirst` para las siguientes
+  búsquedas sin conexión.
+- El radio máximo es de **15 km**. Si el punto más cercano está más lejos, se
+  pide acercar el mapa o usar el buscador. No hay umbral de 5 km ni búsqueda de
+  direcciones con Nominatim.
+- Al guardar se persiste el `circuitId` en IndexedDB y se vuelve a Inicio. Si
+  los horarios todavía no incluyen ese circuito, se crea un registro
+  `placeholder` sin ventanas de luz; Inicio muestra **SIN DATOS** (no «SIN LUZ»)
+  y ofrece un enlace para editar el horario.
+- La búsqueda y el cálculo de distancia son locales: las coordenadas no se
+  envían a ningún servidor propio. Las teselas del mapa sí se descargan de
+  OpenStreetMap, que ve la zona aproximada y la IP. La app lo explica en la
+  pantalla y muestra la atribución de los datos.
+
+## Fuentes de datos
+
+- **Puntos y municipios de circuitos**:
+  `https://circuitos.masvoces.net/api/points`, extraídos con
+  `npm run geo:points` (20 nov 2026). El script valida coordenadas, descarta
+  `(0,0)` y aborta si una provincia falla o el total cae más de un 20 %.
+  Revisa los términos de la fuente antes de redistribuir los datos.
+- **Horarios**: los de `public/schedules.json` son de ejemplo, creados para la
+  demo. No proceden de la empresa eléctrica.
+- **Mapa**: teselas de OpenStreetMap, sujetas a su política de uso. La
+  atribución aparece en el mapa y al pie de «Mi circuito».
+- **Catálogo de equipos**: `catalog/raw`, compilado con
+  `npm run catalog:build`.
 
 ## Respaldo
 
 Ajustes > Respaldo de datos permite exportar un JSON con circuitos,
-dispositivos, preferencias y la fecha de última actualización. La importación
-reemplaza los datos actuales después de pedir confirmación. El archivo no se
+dispositivos, preferencias y la fecha de última actualización. Antes de
+importar, la app **exporta automáticamente** una copia de los datos actuales y
+después reemplaza todo en una única transacción de IndexedDB. El archivo no se
 envía a ningún servidor.
+
+Los respaldos se validan con límites estrictos (500 circuitos, 500
+dispositivos, 24 intervalos por día, 366 fechas). Si un archivo trae tipos
+incorrectos, se rechaza antes de guardarse. Si aun así algo falla al renderizar,
+un *error boundary* ofrece «Volver a Inicio», «Exportar respaldo» y
+«Restablecer datos».
 
 ## Notificaciones
 
-La app solicita permiso en el momento de activar los avisos. El aviso se
-programa en el Service Worker y se deja un temporizador de respaldo en la
-pestaña abierta. Es una implementación local **best-effort**:
+La app solicita permiso en el momento de activar los avisos.
 
+- **Android (APK)**: se programan hasta 7 avisos encadenados con IDs distintos
+  (`1001` a `1007`). Se vuelven a programar al abrir la app o al volver a primer
+  plano. En Android 14+ la app comprueba el permiso de alarmas exactas y ofrece
+  un botón para concederlo; sin él, el sistema puede retrasar los avisos.
+  Abre la app al menos una vez al día para mantener la tanda actualizada.
+- **Web**: el aviso se programa en el Service Worker y se deja un temporizador
+  de respaldo en la pestaña abierta. Es **best-effort**: sin la pestaña abierta
+  el navegador puede no despertar el Service Worker a la hora exacta. Se avisa
+  de ello en Ajustes.
 - No hay servidor de notificaciones push.
-- El sistema puede no despertar el Service Worker exactamente a la hora
-  programada, especialmente si el navegador cierra la app.
-- La entrega es más fiable si la PWA está instalada y con permisos concedidos.
 - Nunca se muestra un aviso retroactivo si ya pasó el momento previsto.
 
 ## Estructura del proyecto
 
 ```text
+.github/workflows/ci.yml  Typecheck, tests y build en cada push/PR
 catalog/
   raw/                   Equipos de origen (JSON por familia)
   build.mjs              Genera public/data/devices.json y el respaldo
 public/
   favicon.svg
   data/devices.json      Catálogo de 1.003 equipos (columnas comprimidas)
-  geo/                   Índice de zonas y GeoJSON opcionales por provincia
+  geo/circuits-points.json  Puntos y municipios de circuitos
   icons/                 Iconos normales y maskable de la PWA
-  schedules.json         Datos oficiales de ejemplo
-scripts/                 Generador del índice geográfico
+  schedules.json         Horarios de ejemplo (demo: true)
+scripts/
+  download-circuits.mjs  Descarga y valida los puntos de circuitos
 src/
-  components/            Iconos SVG y navegación inferior
-  data/                  Respaldo de horarios y respaldo del catálogo
+  components/            Iconos SVG, navegación inferior y error boundary
+  data/                  Respaldo de horarios y del catálogo + tests de datos
   hooks/                 Tema, ruta, conexión, instalación y avisos
-  lib/                   Horarios, fechas, IDB, validación, API, geo, backups,
-                         catálogo de equipos y buscador del catálogo
+  lib/                   Horarios, fechas, IDB, validación, API, búsqueda de
+                         circuitos, backups y catálogo de equipos
   pages/                 Inicio, Circuito, Mi circuito, Dispositivos y Ajustes
   store/                 Estado global con Zustand
   App.tsx                Shell, hidratación y navegación
@@ -263,9 +315,9 @@ src/
   styles.css             Sistema visual responsive y temas
   sw.ts                  Service Worker con precache y SWR
   types.ts               Contratos de datos
-  vite-env.d.ts          Tipos de Vite/PWA
+  vite-env.d.ts          Tipos de Vite/PWA y de VITE_SCHEDULES_URL
 index.html
-vite.config.ts           Build, tests y manifest PWA
+vite.config.ts           Build, tests, CSP y manifest PWA
 tsconfig.json
 tsconfig.sw.json
 ```
@@ -273,45 +325,52 @@ tsconfig.sw.json
 ## Verificación realizada
 
 - `npm run typecheck`: correcto para la app y el Service Worker.
-- `npm test`: 73/73 tests (25 del motor de horarios, 18 del buscador de equipos,
-  11 de la búsqueda de circuitos, 10 de geometría, 7 del catálogo anterior y 6
-  del estado de pestañas).
+- `npm test`: **96 tests en 7 archivos** (94 se ejecutan con la zona horaria
+  local; los 2 de cambio de horario solo corren con `TZ=America/Havana`, como
+  hace el CI):
+  - `schedule.test.ts`: 32 con `TZ=America/Havana` (30 en local: ventanas,
+    medianoche, «sin datos», apagones encadenados, carga, formato y 2 de DST).
+  - `validation.test.ts`: 16 (tipos hostiles, límites, duplicados, municipio y
+    copia oficial).
+  - `deviceSearch.test.ts`: 18.
+  - `circuitLookup.test.ts`: 11 (incluye 4 de Haversine).
+  - `circuitSearch.test.ts`: 9 (nombre, municipio, tildes y plurales).
+  - `devicePresets.test.ts`: 7.
+  - `dataConsistency.test.ts`: 3 (los IDs de `schedules.json` existen en los
+    puntos y los nombres coinciden).
 - `npm run build`: correcto.
-- JavaScript inicial: 193.70 kB minificado → **62.62 kB gzip**, por debajo del
+- JavaScript inicial: 201.13 kB minificado → **64.95 kB gzip**, por debajo del
   límite de 90 kB. Leaflet no forma parte del bundle inicial.
-- Chunks bajo demanda: Leaflet 149.90 kB → **43.41 kB gzip** (CSS 6.46 kB gzip),
-  catálogo de equipos 97.66 kB → **16.18 kB gzip**, Dispositivos 22.15 kB →
-  7.26 kB gzip, Mi circuito 4.36 kB gzip, Ajustes 3.50 kB gzip y Circuito
-  3.42 kB gzip. Leaflet y su CSS quedan fuera del precache; el resto sí se
-  precachea (30 entradas, 510.81 KiB).
+- Chunks bajo demanda: Leaflet 149.90 kB → **43.48 kB gzip** (CSS 6.46 kB gzip),
+  catálogo de equipos 97.66 kB → 16.17 kB gzip, Dispositivos 16.22 kB → 5.03 kB
+  gzip, Mi circuito 12.64 kB → 4.82 kB gzip, Circuito 10.99 kB → 3.59 kB gzip y
+  Ajustes 9.93 kB → 3.55 kB gzip.
+- Precache del Service Worker: 29 entradas (520.04 KiB). Leaflet, su CSS y los
+  puntos de circuitos quedan fuera.
 - Catálogo de equipos: 1.003 equipos en `public/data/devices.json` (~96 kB) y el
-  mismo contenido como respaldo tipado en `src/data/fallbackDevices.ts`. El JSON
-  no se precachea: lo cachea el Service Worker con `StaleWhileRevalidate` al
-  abrirlo, y el respaldo del bundle cubre el primer arranque sin red.
-- Buscador de equipos: probado con marca y modelo, nombres coloquiales
-  («celular», «abanico», «bombillo», «no break», «bocina»), plurales, tildes y
-  «20000» frente a «20.000 mAh».
-- Índice geográfico: 17 entradas (16 provincias + «Sin provincia»), 3 zonas, sin
-  IDs duplicados. Pesa 2.31 kB (557 B gzip), muy por debajo del límite de 40 kB.
-- `public/geo/circuits-points.json` contiene 6.855 puntos (~792 kB). No entra en
-  el precache: se descarga al abrir el mapa y el Service Worker lo guarda con
-  `CacheFirst` para las siguientes búsquedas sin conexión.
+  mismo contenido como respaldo tipado en `src/data/fallbackDevices.ts`.
+- `public/geo/circuits-points.json`: 6.855 puntos y 1.286 circuitos (~792 kB).
+  Se descarga al abrir el mapa o el buscador y el Service Worker lo guarda con
+  `CacheFirst`.
 - Recarga offline probada con Service Worker controlando la página: shell,
   circuitos, navegación y banner de conexión funcionan sin red.
 - Sin desbordamiento horizontal comprobado a 320 px en Inicio, Circuito y
   Ajustes.
 - `npm audit --omit=dev`: 0 vulnerabilidades de producción.
 
-Vite muestra 9 vulnerabilidades en dependencias de desarrollo. No se ha
-ejecutado `npm audit fix --force` para no introducir cambios mayores sin
-revisión.
+Vite muestra vulnerabilidades en dependencias de desarrollo. No se ha ejecutado
+`npm audit fix --force` para no introducir cambios mayores sin revisión.
 
 ## Despliegue
 
 Es una aplicación estática. Sirve `dist/` en cualquier hosting con HTTPS (el
 Service Worker requiere HTTPS o `localhost`). No necesita rewrites de servidor
 porque las rutas usan hash (`#/circuito`, `#/mi-circuito`, `#/dispositivos`,
-`#/ajustes`).
+`#/ajustes`). En el build se inyecta una CSP que permite solo scripts propios,
+estilos propios/en línea y teselas de OpenStreetMap.
+
+Si publicas horarios fuera de la app, define `VITE_SCHEDULES_URL` (HTTPS) antes
+del build. Si no, el despliegue usa `schedules.json` de su propio directorio.
 
 En Netlify o Vercel basta con:
 
@@ -336,15 +395,25 @@ Después publica el contenido de `dist/`. Verifica que `schedules.json` y
    `official-schedules`.
 4. Activar Offline y hacer una recarga fuerte.
 5. Probar cambio de circuito, guardado, recarga y exportación/importación.
-6. Probar la instalación y los avisos con permiso concedido.
-7. Revisar Lighthouse y la consola sin errores.
+6. Probar el buscador de circuitos por nombre y municipio, y el mapa sin
+   conexión (debe avisar de que las teselas no se verán).
+7. Probar la instalación y los avisos con permiso concedido. En Android,
+   comprobar también el permiso de alarmas exactas y la ubicación.
+8. Revisar Lighthouse y la consola sin errores.
 
 ## Limitaciones conocidas
 
-- Los avisos locales no equivalen a push con un backend; la entrega exacta en
-  segundo plano depende del sistema operativo y del navegador.
+- Los horarios incluidos son de ejemplo. La app no se conecta a la empresa
+  eléctrica ni interpreta textos de Telegram/Facebook.
+- En Android, el APK lee los horarios empaquetados salvo que se configure
+  `VITE_SCHEDULES_URL` y haya red; publicar un APK nuevo es la vía normal para
+  actualizar la demo.
+- Los avisos locales no equivalen a push con un backend; en la web la entrega
+  exacta en segundo plano depende del navegador y de que la app se abra.
 - El cálculo de carga es orientativo: parte de batería vacía, usa 3.7 V cuando
   solo hay mAh y aplica 85 % de eficiencia por defecto.
 - Los cambios en `schedules.json` pueden tardar una carga adicional en verse
   por el comportamiento SWR.
 - No hay autenticación ni sincronización entre dispositivos.
+- El buscador de circuitos filtra por municipio, no por provincia: el JSON de
+  puntos no incluye provincia.

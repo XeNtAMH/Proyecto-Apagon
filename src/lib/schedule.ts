@@ -12,7 +12,6 @@ import { WEEKDAYS } from '../types';
 import { addLocalDays, parseDateKey, startOfLocalDay, toDateKey } from './dates';
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** Búsqueda acotada para no recorrer un calendario infinito en un PWA ligero. */
 const CHARGE_LOOKAHEAD_DAYS = 31;
@@ -30,9 +29,13 @@ interface RawWindow {
   end: number;
 }
 
-/** Valida una hora HH:mm en el rango 00:00–23:59. */
-export function isValidTime(value: string): boolean {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+/**
+ * Valida una hora HH:mm en el rango 00:00–23:59. Acepta `unknown` a propósito:
+ * `RegExp.test` convierte a texto su argumento y dejaría pasar arrays o
+ * números como `["08:00"]` o `800`. El guard `typeof` es imprescindible.
+ */
+export function isValidTime(value: unknown): value is string {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
 export function parseTimeToMinutes(value: string): number | null {
@@ -84,7 +87,9 @@ function toAbsoluteWindow(
   let end: Date;
 
   if (endMinutes === startMinutes) {
-    end = new Date(start.getTime() + DAY_MS);
+    // Se suma un día local, no 24 h fijas: en los cambios de horario de
+    // verano un día puede durar 23 h o 25 h.
+    end = addLocalDays(start, 1);
   } else if (endMinutes < startMinutes) {
     // Ventana que cruza medianoche, p. ej. 22:00–02:00.
     end = addLocalDays(dateAtMinutes(day, endMinutes), 1);
@@ -152,10 +157,20 @@ function toChargeWindow(window: LightWindow): ChargeWindow {
   };
 }
 
+/** ¿El horario contiene alguna ventana con luz conocida? */
+export function hasScheduleData(schedule: CircuitSchedule): boolean {
+  if (Array.isArray(schedule)) {
+    return schedule.some((entry) => entry.intervals.length > 0);
+  }
+  return WEEKDAYS.some((day) => (schedule[day]?.length ?? 0) > 0);
+}
+
 export function getCurrentStatus(
   schedule: CircuitSchedule,
   now: Date,
 ): PowerStatus {
+  if (!hasScheduleData(schedule)) return 'unknown';
+
   const timestamp = now.getTime();
   const windows = collectLightWindows(
     schedule,
@@ -171,14 +186,28 @@ export function getCurrentStatus(
     : 'outage';
 }
 
+export interface UpcomingOutage {
+  start: Date;
+  end: Date;
+}
+
 /**
- * Devuelve el apagón actual si ya está en curso; de lo contrario, el próximo.
- * El fin es la siguiente ventana de luz conocida.
+ * Devuelve los próximos apagones conocidos, empezando por el que esté en
+ * curso. Se usa para programar varios avisos encadenados en Android.
  */
-export function getNextOutage(
+export function getUpcomingOutages(
   schedule: CircuitSchedule,
   now: Date,
-): { start: Date; end: Date } | null {
+  count: number,
+): UpcomingOutage[] {
+  if (
+    !hasScheduleData(schedule) ||
+    !Number.isFinite(count) ||
+    count <= 0
+  ) {
+    return [];
+  }
+
   const timestamp = now.getTime();
   const windows = collectLightWindows(
     schedule,
@@ -186,36 +215,69 @@ export function getNextOutage(
     addLocalDays(now, CHARGE_LOOKAHEAD_DAYS),
   );
 
-  const current = windows.find(
+  const outages: UpcomingOutage[] = [];
+  const currentIndex = windows.findIndex(
     (window) =>
       window.start.getTime() <= timestamp && timestamp < window.end.getTime(),
   );
 
-  if (current) {
-    const nextLight = windows.find(
-      (window) => window.start.getTime() > current.end.getTime(),
-    );
-    if (!nextLight) return null;
-
-    return {
-      start: new Date(current.end),
-      end: new Date(nextLight.start),
-    };
+  if (currentIndex >= 0) {
+    for (
+      let index = currentIndex;
+      index < windows.length - 1 && outages.length < count;
+      index += 1
+    ) {
+      const start = windows[index].end;
+      const end = windows[index + 1].start;
+      if (end.getTime() > start.getTime()) {
+        outages.push({ start: new Date(start), end: new Date(end) });
+      }
+    }
+    return outages;
   }
 
-  const nextLight = windows.find(
+  const nextLightIndex = windows.findIndex(
     (window) => window.start.getTime() > timestamp,
   );
-  if (!nextLight) return null;
+  if (nextLightIndex === -1) return [];
 
   const previousLight = [...windows]
     .reverse()
     .find((window) => window.end.getTime() <= timestamp);
+  const firstStart = previousLight ? previousLight.end : now;
 
-  return {
-    start: previousLight ? new Date(previousLight.end) : new Date(now),
-    end: new Date(nextLight.start),
-  };
+  if (windows[nextLightIndex].start.getTime() > firstStart.getTime()) {
+    outages.push({
+      start: new Date(firstStart),
+      end: new Date(windows[nextLightIndex].start),
+    });
+  }
+
+  for (
+    let index = nextLightIndex;
+    index < windows.length - 1 && outages.length < count;
+    index += 1
+  ) {
+    const start = windows[index].end;
+    const end = windows[index + 1].start;
+    if (start.getTime() <= timestamp) continue;
+    if (end.getTime() > start.getTime()) {
+      outages.push({ start: new Date(start), end: new Date(end) });
+    }
+  }
+
+  return outages;
+}
+
+/**
+ * Devuelve el apagón actual si ya está en curso; de lo contrario, el próximo.
+ * El fin es la siguiente ventana de luz conocida.
+ */
+export function getNextOutage(
+  schedule: CircuitSchedule,
+  now: Date,
+): UpcomingOutage | null {
+  return getUpcomingOutages(schedule, now, 1)[0] ?? null;
 }
 
 /**

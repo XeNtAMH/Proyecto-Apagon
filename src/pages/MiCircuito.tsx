@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 import {
   findClosestCircuit,
   prefetchCircuitPoints,
 } from '../lib/circuitLookup';
+import {
+  listMunicipalities,
+  searchCircuits,
+  type CircuitSearchMatch,
+} from '../lib/circuitSearch';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useAppStore } from '../store/useAppStore';
 
-type Flow = 'elegir' | 'mapa';
+type Flow = 'elegir' | 'mapa' | 'buscar';
 type Feedback = { type: 'success' | 'error'; message: string };
 type MapPhase = 'loading' | 'ready' | 'error';
 type LookupPhase = 'idle' | 'searching' | 'found' | 'error';
+type SearchPhase = 'idle' | 'loading' | 'ready' | 'error';
 
 interface Candidate {
   circuitId: string;
@@ -24,6 +31,8 @@ const LOOKUP_ERROR_MESSAGE =
   'No pudimos cargar los circuitos cercanos. Revisa tu conexión e inténtalo de nuevo.';
 const GEOLOCATION_ERROR_MESSAGE =
   'No pudimos obtener tu ubicación. Toca el mapa para elegir tu zona manualmente.';
+const SEARCH_ERROR_MESSAGE =
+  'No pudimos cargar la lista de circuitos. Revisa tu conexión e inténtalo de nuevo.';
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error
@@ -50,6 +59,7 @@ export function MiCircuitoPage() {
   const selectLocatedCircuit = useAppStore(
     (state) => state.selectLocatedCircuit,
   );
+  const online = useOnlineStatus();
 
   const [flow, setFlow] = useState<Flow>('elegir');
   const [candidate, setCandidate] = useState<Candidate | null>(null);
@@ -58,6 +68,16 @@ export function MiCircuitoPage() {
   const [lookupPhase, setLookupPhase] = useState<LookupPhase>('idle');
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
+
+  const [searchPhase, setSearchPhase] = useState<SearchPhase>('idle');
+  const [query, setQuery] = useState('');
+  const [municipality, setMunicipality] = useState('');
+  const [municipalities, setMunicipalities] = useState<string[]>([]);
+  const [results, setResults] = useState<CircuitSearchMatch[]>([]);
+  const [points, setPoints] = useState<Awaited<
+    ReturnType<typeof prefetchCircuitPoints>
+  > | null>(null);
+  const [searchNotice, setSearchNotice] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -80,6 +100,7 @@ export function MiCircuitoPage() {
   const resetSelection = () => {
     setCandidate(null);
     setMapNotice(null);
+    setSearchNotice(null);
     setFeedback(null);
     setLookupPhase('idle');
   };
@@ -112,6 +133,37 @@ export function MiCircuitoPage() {
     }
   };
 
+  // Carga perezosa de los puntos al abrir el buscador (no en el arranque).
+  useEffect(() => {
+    if (flow !== 'buscar') return;
+
+    let cancelled = false;
+    setSearchPhase('loading');
+    setSearchNotice(null);
+
+    void prefetchCircuitPoints()
+      .then((loaded) => {
+        if (cancelled) return;
+        setPoints(loaded);
+        setMunicipalities(listMunicipalities(loaded));
+        setSearchPhase('ready');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSearchPhase('error');
+        setSearchNotice(SEARCH_ERROR_MESSAGE);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [flow]);
+
+  useEffect(() => {
+    if (!points) return;
+    setResults(searchCircuits(points, query, { municipality, limit: 40 }));
+  }, [points, query, municipality]);
+
   useEffect(() => {
     if (flow !== 'mapa') return;
     const container = mapContainerRef.current;
@@ -138,32 +190,15 @@ export function MiCircuitoPage() {
       setCandidate(null);
       setFeedback(null);
 
-      // Depuración del cálculo de distancia: coordenadas tal como las entrega
-      // el mapa/geolocalización, siempre en orden (lat, lng).
-      console.log('[mapa] Ubicación del usuario:', { lat, lng });
-
       try {
         const result = await findClosestCircuit(lat, lng);
         if (cancelled || token !== lookupToken.current) return;
 
         if ('error' in result) {
-          console.log(
-            '[mapa] Ningún circuito a menos de 15 km de',
-            { lat, lng },
-          );
           setLookupPhase('error');
           setMapNotice(TOO_FAR_MESSAGE);
           return;
         }
-
-        console.log('[mapa] Circuito encontrado:', {
-          id: result.circuitId,
-          nombre: result.circuitName,
-          municipio: result.municipality,
-          distanciaMetros: Math.round(result.distanceMeters),
-          distanciaKm: Number((result.distanceMeters / 1000).toFixed(2)),
-          punto: { lat, lng },
-        });
 
         setCandidate({
           circuitId: result.circuitId,
@@ -285,6 +320,31 @@ export function MiCircuitoPage() {
     resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [candidate]);
 
+  const resultSummary = useMemo(() => {
+    if (!candidate) return '';
+    if (candidate.municipality && candidate.distanceMeters !== null) {
+      return `${candidate.municipality} · a ${formatDistance(
+        candidate.distanceMeters,
+      )} de tu ubicación`;
+    }
+    if (candidate.municipality) return candidate.municipality;
+    if (candidate.distanceMeters !== null) {
+      return `A ${formatDistance(candidate.distanceMeters)} de tu ubicación`;
+    }
+    return 'Circuito seleccionado';
+  }, [candidate]);
+
+  const chooseCandidate = (match: CircuitSearchMatch) => {
+    setCandidate({
+      circuitId: match.circuitId,
+      name: match.circuitName,
+      municipality: match.municipality || null,
+      distanceMeters: null,
+    });
+    setFeedback(null);
+    setSearchNotice(null);
+  };
+
   return (
     <div className="page mi-circuito-page">
       <header className="mi-header">
@@ -297,20 +357,35 @@ export function MiCircuitoPage() {
           <button
             className="btn btn-primary"
             type="button"
+            onClick={() => chooseFlow('buscar')}
+          >
+            Buscar por nombre o municipio
+          </button>
+          <button
+            className="btn btn-quiet"
+            type="button"
             onClick={() => chooseFlow('mapa')}
           >
             Buscar en el mapa
           </button>
 
+          {!online && (
+            <p className="inline-message warning" role="status">
+              Sin conexión: el mapa puede no verse. Usa el buscador por nombre
+              o municipio, que funciona con los datos guardados.
+            </p>
+          )}
+
           <aside className="mi-help" aria-labelledby="mi-help-title">
             <h2 id="mi-help-title">¿Qué puedes hacer aquí?</h2>
             <ol className="mi-help-steps">
               <li>
-                Toca en el mapa el lugar donde vives o usa tu ubicación actual.
+                Busca tu circuito por nombre o municipio, o localízalo tocando el
+                mapa o con tu ubicación actual.
               </li>
               <li>
-                La app buscará el circuito más cercano y te mostrará su nombre
-                y la distancia.
+                La app te mostrará el nombre del circuito y, si usas el mapa, la
+                distancia.
               </li>
               <li>
                 Guárdalo para consultar sus horarios de apagón y planificar tus
@@ -329,8 +404,103 @@ export function MiCircuitoPage() {
         </button>
       )}
 
+      {flow === 'buscar' && (
+        <section
+          className="mi-flow mi-search"
+          aria-labelledby="mi-search-title"
+        >
+          <h2 id="mi-search-title" className="mi-search-title">
+            Buscar circuito
+          </h2>
+
+          <div className="mi-search-fields">
+            <label className="field">
+              <span>Nombre o municipio</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Ej.: PD 1081, Centro Habana…"
+                autoComplete="off"
+              />
+            </label>
+
+            <label className="field">
+              <span>Municipio</span>
+              <select
+                value={municipality}
+                onChange={(event) => setMunicipality(event.target.value)}
+                disabled={searchPhase !== 'ready'}
+              >
+                <option value="">Todos los municipios</option>
+                {municipalities.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {searchPhase === 'loading' && (
+            <p className="mi-status" role="status">
+              Cargando la lista de circuitos…
+            </p>
+          )}
+
+          {searchNotice && (
+            <p className="mi-banner" role="alert">
+              {searchNotice}
+            </p>
+          )}
+
+          {searchPhase === 'ready' && (
+            <p className="mi-status" role="status">
+              {results.length === 0
+                ? 'No hay circuitos que coincidan. Prueba con otra palabra.'
+                : `${results.length} circuito${
+                    results.length === 1 ? '' : 's'
+                  } encontrado${results.length === 1 ? '' : 's'}.`}
+            </p>
+          )}
+
+          {searchPhase === 'ready' && results.length > 0 && (
+            <ul className="mi-search-results" aria-label="Circuitos">
+              {results.map((match) => (
+                <li key={match.circuitId}>
+                  <button
+                    type="button"
+                    className={`mi-search-result${
+                      candidate?.circuitId === match.circuitId
+                        ? ' is-selected'
+                        : ''
+                    }`}
+                    onClick={() => chooseCandidate(match)}
+                    aria-pressed={candidate?.circuitId === match.circuitId}
+                  >
+                    <strong>{match.circuitName}</strong>
+                    <span>
+                      {match.municipality || 'Municipio sin datos'} · ID{' '}
+                      {match.circuitId}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {flow === 'mapa' && (
         <section className="mi-flow" aria-label="Elegir el circuito en el mapa">
+          {!online && (
+            <p className="mi-banner" role="status">
+              Sin conexión: el mapa puede aparecer en blanco, pero la búsqueda
+              del circuito se hace en tu dispositivo. También puedes volver y
+              usar el buscador por nombre o municipio.
+            </p>
+          )}
+
           <div className="mi-map-wrap">
             <div
               ref={mapContainerRef}
@@ -357,7 +527,7 @@ export function MiCircuitoPage() {
           {mapPhase === 'error' && (
             <p className="mi-banner" role="alert">
               El mapa no se pudo cargar. Revisa tu conexión e inténtalo de
-              nuevo.
+              nuevo o usa el buscador por nombre.
             </p>
           )}
 
@@ -379,14 +549,7 @@ export function MiCircuitoPage() {
         <section className="mi-result" aria-live="polite" ref={resultRef}>
           <p className="eyebrow">Resultado de la búsqueda</p>
           <h2 className="mi-result-title">{candidate.name}</h2>
-          <p className="mi-result-meta">
-            {candidate.municipality
-              ? `${candidate.municipality}`
-              : 'Circuito seleccionado'}
-            {candidate.distanceMeters !== null
-              ? ` · a ${formatDistance(candidate.distanceMeters)} de tu ubicación`
-              : ''}
-          </p>
+          <p className="mi-result-meta">{resultSummary}</p>
 
           {feedback && (
             <p
@@ -416,6 +579,29 @@ export function MiCircuitoPage() {
           {feedback.message}
         </p>
       )}
+
+      <footer className="mi-data-note">
+        <p>
+          Circuitos y municipios:{' '}
+          <a
+            href="https://circuitos.masvoces.net"
+            target="_blank"
+            rel="noreferrer"
+          >
+            circuitos.masvoces.net
+          </a>
+          . Mapa:{' '}
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noreferrer"
+          >
+            © OpenStreetMap
+          </a>
+          . La ubicación no se envía a nuestros servidores; las teselas del mapa
+          sí se descargan de OpenStreetMap.
+        </p>
+      </footer>
     </div>
   );
 }

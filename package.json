@@ -6,14 +6,13 @@
   "description": "PWA offline-first para consultar horarios de apagón por circuito y planificar ventanas de carga.",
   "scripts": {
     "dev": "vite",
-    "geo:index": "node scripts/build-geo-index.mjs",
-    "prebuild": "npm run geo:index",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.sw.json",
-    "catalog:build": "node catalog/build.mjs"
+    "catalog:build": "node catalog/build.mjs",
+    "geo:points": "node scripts/download-circuits.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.10",

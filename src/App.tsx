@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { BottomNav } from './components/BottomNav';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Icon } from './components/Icon';
 import { useHashRoute } from './hooks/useHashRoute';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -152,19 +153,21 @@ export default function App() {
       )}
 
       <main className="main-content" id="main-content" tabIndex={-1}>
-        <Suspense
-          fallback={
-            <p className="route-loading" role="status">
-              Cargando…
-            </p>
-          }
-        >
-          {route === 'home' && <HomePage />}
-          {route === 'circuit' && <CircuitPage />}
-          {route === 'devices' && <DevicesPage />}
-          {route === 'settings' && <SettingsPage />}
-          {route === 'mi-circuito' && <MiCircuitoPage />}
-        </Suspense>
+        <ErrorBoundary>
+          <Suspense
+            fallback={
+              <p className="route-loading" role="status">
+                Cargando…
+              </p>
+            }
+          >
+            {route === 'home' && <HomePage />}
+            {route === 'circuit' && <CircuitPage />}
+            {route === 'devices' && <DevicesPage />}
+            {route === 'settings' && <SettingsPage />}
+            {route === 'mi-circuito' && <MiCircuitoPage />}
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       <BottomNav route={route} hrefFor={hrefFor} />

@@ -1,16 +1,17 @@
 import { useEffect } from 'react';
+import { MAX_NATIVE_OUTAGE_NOTIFICATIONS } from '../lib/constants';
 import { formatTime } from '../lib/dates';
 import {
-  cancelNativeOutageNotification,
+  cancelNativeOutageNotifications,
   checkNotificationPermission,
   getNotificationPermission,
   notificationsSupported,
   postMessageToServiceWorker,
-  scheduleNativeOutageNotification,
+  scheduleNativeOutageNotifications,
   showNotificationDirect,
 } from '../lib/notifications';
 import { isNativeApp } from '../lib/native';
-import { getNextOutage } from '../lib/schedule';
+import { getNextOutage, getUpcomingOutages } from '../lib/schedule';
 import type { Circuit, UserSettings } from '../types';
 
 const MAX_TIMEOUT_MS = 2_147_000_000;
@@ -50,7 +51,7 @@ export function useOutageNotifications(
 
       const cancelScheduled = async () => {
         scheduledKey = '';
-        await cancelNativeOutageNotification().catch(() => undefined);
+        await cancelNativeOutageNotifications().catch(() => undefined);
       };
 
       const scheduleNotification = async () => {
@@ -65,27 +66,37 @@ export function useOutageNotifications(
         }
 
         const now = new Date();
-        const outage = getNextOutage(circuit.schedule, now);
-        if (!outage) {
+        const outages = getUpcomingOutages(
+          circuit.schedule,
+          now,
+          MAX_NATIVE_OUTAGE_NOTIFICATIONS,
+        );
+        const payloads = outages
+          .map((outage) => {
+            const outageStart = outage.start.getTime();
+            const triggerAt =
+              outageStart - settings.notificationLeadMinutes * 60_000;
+            return {
+              outageStart,
+              triggerAt,
+              payload: buildPayload(circuit, settings, triggerAt, outageStart),
+            };
+          })
+          .filter((item) => item.triggerAt > now.getTime());
+
+        if (payloads.length === 0) {
           if (scheduledKey) await cancelScheduled();
           return;
         }
 
-        const outageStart = outage.start.getTime();
-        const triggerAt =
-          outageStart - settings.notificationLeadMinutes * 60_000;
-
-        if (triggerAt <= now.getTime()) {
-          if (scheduledKey) await cancelScheduled();
-          return;
-        }
-
-        const key = `${outageStart}:${settings.notificationLeadMinutes}`;
+        const key = payloads
+          .map((item) => `${item.outageStart}:${item.triggerAt}`)
+          .join('|');
         if (key === scheduledKey) return;
 
         try {
-          await scheduleNativeOutageNotification(
-            buildPayload(circuit, settings, triggerAt, outageStart),
+          await scheduleNativeOutageNotifications(
+            payloads.map((item) => item.payload),
           );
           scheduledKey = key;
         } catch {

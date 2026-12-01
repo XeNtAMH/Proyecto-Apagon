@@ -30,7 +30,16 @@ export interface DateSchedule {
 
 export type CircuitSchedule = WeeklySchedule | DateSchedule[];
 
-export type CircuitSource = 'official' | 'user';
+export type CircuitSource = 'official' | 'user' | 'placeholder';
+
+/**
+ * Copia del último horario oficial conocido. Se guarda cuando el usuario
+ * edita un circuito oficial para poder ofrecer «Restaurar horario oficial».
+ */
+export interface OfficialCircuitSnapshot {
+  schedule: CircuitSchedule;
+  updatedAt?: string;
+}
 
 export interface Circuit {
   id: string;
@@ -41,6 +50,7 @@ export interface Circuit {
   updatedAt?: string;
   /** Municipio del circuito, si se conoce (por ejemplo, al buscarlo en el mapa). */
   municipality?: string;
+  officialSnapshot?: OfficialCircuitSnapshot;
 }
 
 export interface Device {
@@ -73,19 +83,14 @@ export interface UserSettings {
   theme: Theme;
   notificationsEnabled: boolean;
   activeDeviceId: string | null;
-  /**
-   * true cuando el usuario eligió «No sé cuál es mi circuito». La app sigue
-   * usando el circuito activo, pero recuerda que está sin confirmar.
-   */
-  circuitPending: boolean;
-  /**
-   * Dirección de referencia escrita por el usuario. Solo se guarda en
-   * IndexedDB: nunca se geocodifica ni se envía a internet.
-   */
-  address?: string;
 }
 
-export type PowerStatus = 'power' | 'outage';
+/**
+ * `unknown` significa «no hay horario registrado», no «no hay luz». La
+ * interfaz debe distinguirlo para no presentar una ausencia de datos como un
+ * hecho sobre el suministro eléctrico.
+ */
+export type PowerStatus = 'power' | 'outage' | 'unknown';
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   selectedCircuitId: '',
@@ -93,5 +98,4 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: 'system',
   notificationsEnabled: false,
   activeDeviceId: null,
-  circuitPending: false,
 };

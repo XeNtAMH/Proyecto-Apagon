@@ -1,7 +1,7 @@
 # CONTINUAR — Rotación de Circuitos
 
-Fecha de corte: 2026-11-15  
-Estado: **entrega funcional y verificada**. La PWA compila, pasa los tests y
+Fecha de corte: 2026-11-30
+Estado: **entrega funcional y verificada**. La PWA compila, pasa 94 tests y
 abre sin conexión después de una primera carga.
 
 Este archivo es un traspaso breve. La documentación principal está en
@@ -13,9 +13,9 @@ Este archivo es un traspaso breve. La documentación principal está en
 npm install
 npm run typecheck
 npm test
-npm run geo:index
 npm run build
 npm run preview
+npm run geo:points   # opcional: actualiza los puntos de circuitos
 ```
 
 Para la PWA completa se debe usar `build` + `preview`, no `npm run dev`. El
@@ -24,27 +24,31 @@ Service Worker está desactivado en desarrollo a propósito.
 ## Verificado
 
 - `npm run typecheck`: app y Service Worker sin errores.
-- `npm test`: 53/53 tests (25 del motor de horarios, 7 del catálogo, 9 de
-  búsqueda por Haversine, 6 del índice geográfico y 6 del estado de pestañas).
-- `npm run build`: correcto; JS inicial 62.53 kB gzip (límite 90 kB).
+- `npm test`: **96 tests en 7 archivos** con `TZ=America/Havana` como en el CI
+  (94 en local, porque los 2 de cambio de horario se omiten sin esa variable):
+  32 de horarios, 16 de validación, 18 de búsqueda de equipos, 11 de
+  circuitos/Haversine, 9 del buscador de circuitos, 7 del catálogo anterior y 3
+  de coherencia de datos.
+- `npm run build`: correcto; JS inicial 64.95 kB gzip (límite 90 kB).
 - Chunks bajo demanda verificados: Dispositivos, Mi circuito, catálogo de
   dispositivos, Circuito y Ajustes. La PWA los precachea, así que siguen
   disponibles offline. Leaflet (43.48 kB gzip + 6.46 kB CSS) queda fuera del
   bundle inicial y del precache: solo se descarga al abrir «Buscar en el mapa».
-- `npm run geo:index`: genera las 16 provincias (15 + Isla de la Juventud) y
-  3 zonas a partir de `schedules.json`. Precache: 30 entradas. Los 6.855 puntos
-  de `circuits-points.json` no se precachean; el Service Worker los guarda en
-  `CacheFirst` al abrir el mapa.
+- Precache: 29 entradas (520.04 KiB). Los 6.855 puntos de
+  `circuits-points.json` no se precachean; el Service Worker los guarda en
+  `CacheFirst` al abrir el mapa o el buscador.
+- Datos de ejemplo coherentes: los IDs `1233`, `1242` y `1227` de
+  `public/schedules.json` existen en `circuits-points.json`, con el mismo nombre
+  y municipio. El test `src/data/dataConsistency.test.ts` lo comprueba.
 - Prueba real con Service Worker controlando la página:
   - recarga offline del shell y de las rutas;
-  - IndexedDB con los 3 circuitos;
+  - IndexedDB con los 3 circuitos de ejemplo;
   - banner “Sin conexión”;
-  - navegación y datos oficiales disponibles.
+  - navegación y datos guardados disponibles.
 - Comprobación a 320 px sin desbordamiento horizontal.
-- Revisión visual de Inicio, Circuito, Dispositivos y Ajustes en claro y oscuro.
 - `npm audit --omit=dev`: 0 vulnerabilidades de producción.
 
-Las 9 vulnerabilidades que informa la instalación están en dependencias de
+Las vulnerabilidades que informa la instalación están en dependencias de
 desarrollo. No ejecutar `npm audit fix --force` sin revisar los cambios de
 versión.
 
@@ -54,45 +58,48 @@ versión.
   `src/lib/schedule.ts` y `src/lib/schedule.test.ts`.
 - Persistencia IndexedDB: `src/lib/db.ts`.
 - Estado global y sincronización: `src/store/useAppStore.ts`.
-- Horarios oficiales: `public/schedules.json` y, para el primer arranque
-  offline, `src/data/fallbackSchedules.ts`.
-- Catálogo de dispositivos y flujo de selección por categoría/modelo:
-  `src/data/devicePresets.ts` (chunk lazy) y `src/pages/DevicesPage.tsx`.
-- Mi circuito: `src/pages/MiCircuito.tsx` (lazy), `src/lib/geo.ts` (lista
-  manual), `src/lib/circuitLookup.ts` (Haversine y puntos cercanos),
-  `src/lib/miCircuitoState.ts` y sus tests. Leaflet se importa dinámicamente
-  dentro del efecto de la pestaña del mapa.
-- Índice geográfico: `scripts/build-geo-index.mjs` genera
-  `public/geo/circuits-index.json` y `public/geo/zones/manifest.json`. Los
-  GeoJSON opcionales van en `public/geo/zones/<provincia>.geojson`.
-- Shell y navegación: `src/App.tsx`.
-- Pantallas: `src/pages/`.
+- Horarios de ejemplo: `public/schedules.json` y, para el primer arranque
+  offline, `src/data/fallbackSchedules.ts`. Para una fuente real, define
+  `VITE_SCHEDULES_URL` (ver `.env.example`).
+- Búsqueda de circuitos: `src/lib/circuitSearch.ts` y
+  `src/pages/MiCircuito.tsx`.
+- Puntos cercanos y Haversine: `src/lib/circuitLookup.ts` (radio de 15 km).
+- Descarga de puntos: `scripts/download-circuits.mjs` (`npm run geo:points`).
+- Validación de respaldos y horarios: `src/lib/validation.ts` y su test.
+- Respaldo automático antes de importar y avisos de alarmas exactas:
+  `src/pages/SettingsPage.tsx`.
+- Catálogo de equipos: `catalog/raw`, `catalog/build.mjs`,
+  `src/lib/deviceCatalog.ts` y `src/pages/DevicesPage.tsx`.
+- Shell, navegación y error boundary: `src/App.tsx` y
+  `src/components/ErrorBoundary.tsx`.
 - Estilos y temas: `src/styles.css`.
-- Service Worker, precache y avisos: `src/sw.ts`.
-- PWA/manifest: `vite.config.ts`, `public/icons/` e `index.html`.
+- Service Worker, precache y avisos: `src/sw.ts` y
+  `src/hooks/useOutageNotifications.ts`.
+- PWA/manifest, CSP y tests: `vite.config.ts`, `public/icons/` e `index.html`.
+- CI: `.github/workflows/ci.yml`.
 
 ## Reglas que no conviene romper
 
 1. Los intervalos JSON son ventanas **con luz**, no apagones.
-2. `inicio === fin` significa 24 horas con luz.
+2. `inicio === fin` significa 24 horas con luz; se calcula con `addLocalDays`,
+   no con 24 h fijas.
 3. Las ventanas nocturnas pertenecen al día declarado y terminan al siguiente.
-4. Al publicar horarios nuevos hay que aumentar `updatedAt`; si no, la app
+4. Un horario sin ventanas es **SIN DATOS**, nunca «SIN LUZ». No presentar una
+   ausencia de datos como un hecho sobre el suministro.
+5. Al publicar horarios nuevos hay que aumentar `updatedAt`; si no, la app
    ignora el cambio.
-5. Editar un circuito oficial crea una copia personal que la sincronización no
-   sobrescribe.
-6. IndexedDB es la fuente de verdad; la app debe pintar datos guardados antes
+6. Editar un circuito oficial crea una copia personal con `officialSnapshot` y
+   permite «Restaurar horario oficial».
+7. Los circuitos elegidos en el mapa o el buscador se marcan `placeholder`
+   mientras no tengan horario; los datos oficiales pueden reemplazarlos.
+8. IndexedDB es la fuente de verdad; la app debe pintar datos guardados antes
    de esperar red.
-7. Los avisos locales son best-effort, no push real. No prometer entrega exacta
-   con la aplicación cerrada.
-8. Mantener el JS inicial por debajo de 90 kB gzip. Las páginas secundarias
-   (incluida Mi circuito) van con `React.lazy`, el catálogo de dispositivos con
-   `import()` dinámico y el índice geográfico es un JSON de datos, no código.
-9. El índice geográfico incluye las 16 provincias reales, pero municipios y
-   zonas de la lista manual se derivan solo de `schedules.json`: no inventar
-   ubicaciones. Si faltan, se usa «Sin provincia» / «Sin municipio». La búsqueda
-   del mapa usa `public/geo/circuits-points.json` y Haversine con un máximo de
-   5 km; ese JSON y Leaflet se descargan solo al abrir el mapa, nunca en el
-   arranque.
+9. Los avisos locales son best-effort. En Android se programan 7; en la web no
+   prometer entrega exacta con la aplicación cerrada.
+10. Mantener el JS inicial por debajo de 90 kB gzip. Las páginas secundarias van
+    con `React.lazy`; Leaflet y el catálogo, con `import()` dinámico.
+11. La búsqueda de circuitos filtra por municipio, no por provincia: el JSON de
+    puntos no incluye provincia.
 
 ## Pendientes manuales opcionales
 
@@ -100,22 +107,23 @@ Nada bloquea la entrega. Antes de publicar conviene repetir en un dispositivo o
 navegador real:
 
 1. Probar permiso y recepción de una notificación programada a pocos minutos.
-2. Instalar la PWA y confirmar el icono maskable en la pantalla de inicio.
-3. Ejecutar Lighthouse en `npm run preview`.
-4. Probar el despliegue real con HTTPS, especialmente el alcance de `sw.js` y
-   la ruta `schedules.json` si se publica en un subdirectorio.
+2. En Android, conceder alarmas exactas y permiso de ubicación, y probar GPS.
+3. Instalar la PWA y confirmar el icono maskable en la pantalla de inicio.
+4. Ejecutar Lighthouse en `npm run preview`.
+5. Probar el despliegue real con HTTPS, especialmente el alcance de `sw.js`, la
+   ruta `schedules.json` y `VITE_SCHEDULES_URL` si se publica en un
+   subdirectorio.
 
 ## Limitaciones conocidas
 
 - Sin backend no hay push garantizado en segundo plano.
+- Los horarios incluidos son de ejemplo, no datos de la empresa eléctrica.
+- En Android, el APK lee los horarios empaquetados salvo que se configure
+  `VITE_SCHEDULES_URL` y haya red.
 - SWR puede mostrar una actualización de horarios una carga tarde.
 - La estimación de carga parte de batería vacía y es orientativa.
 - No hay cuentas ni sincronización entre dispositivos.
-- Los horarios actuales no incluyen provincia ni municipio, así que los 3
-  circuitos se agrupan bajo «Sin provincia» / «Sin municipio». Las 16
-  provincias existen en el índice, pero aún no tienen municipios ni zonas.
-- Los circuitos encontrados por GPS pueden no tener horario en
-  `schedules.json`; en ese caso se guarda un registro local sin ventanas de luz
-  hasta que se publique su horario o el usuario lo complete a mano.
+- Los circuitos encontrados por GPS o buscador pueden no tener horario; se
+  guardan como `placeholder` y se muestran como SIN DATOS hasta completarlos.
 - La geolocalización requiere HTTPS (o localhost) y permiso del navegador; los
   errores se explican en lenguaje llano.
