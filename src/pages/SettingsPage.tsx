@@ -19,7 +19,7 @@ import {
   requestExactAlarmPermission,
   requestNotificationPermission,
 } from '../lib/notifications';
-import { parseBackupBundle } from '../lib/validation';
+import { parseBackupBundle, parseOfficialSchedules } from '../lib/validation';
 import { useAppStore } from '../store/useAppStore';
 import type { Theme } from '../types';
 
@@ -59,6 +59,9 @@ export function SettingsPage() {
   const updateSettings = useAppStore((state) => state.updateSettings);
   const createBackup = useAppStore((state) => state.createBackup);
   const importBackup = useAppStore((state) => state.importBackup);
+  const importOfficialSchedules = useAppStore(
+    (state) => state.importOfficialSchedules,
+  );
   const { canInstall, install } = useInstallPrompt();
 
   const [leadMinutes, setLeadMinutes] = useState(
@@ -71,6 +74,7 @@ export function SettingsPage() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [exactAlarm, setExactAlarm] = useState<PermissionState | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const scheduleInputRef = useRef<HTMLInputElement>(null);
   const native = isNativeApp();
 
   useEffect(() => {
@@ -285,6 +289,47 @@ export function SettingsPage() {
         type: 'success',
         message:
           'Respaldo importado correctamente. Se exportó una copia de los datos anteriores.',
+      });
+    } catch (error) {
+      setFeedback({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportSchedulesFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setFeedback(null);
+    if (file.size > 5 * 1024 * 1024) {
+      setFeedback({
+        type: 'error',
+        message: 'El archivo de horarios es demasiado grande (máximo 5 MB).',
+      });
+      return;
+    }
+
+    try {
+      const raw: unknown = JSON.parse(await file.text());
+      const scheduleFile = parseOfficialSchedules(raw);
+      const confirmed = window.confirm(
+        `Se importarán ${scheduleFile.circuits.length} circuitos con fecha ${formatDateTime(
+          scheduleFile.updatedAt,
+        )}. Los circuitos oficiales se actualizarán y los que hayas editado conservarán tu copia. ¿Continuar?`,
+      );
+      if (!confirmed) return;
+
+      setBusy(true);
+      await importOfficialSchedules(scheduleFile);
+      setFeedback({
+        type: 'success',
+        message: `Horarios importados: ${scheduleFile.circuits.length} circuitos · ${formatDateTime(
+          scheduleFile.updatedAt,
+        )}.`,
       });
     } catch (error) {
       setFeedback({ type: 'error', message: getErrorMessage(error) });
@@ -509,6 +554,33 @@ export function SettingsPage() {
               ? ` Los horarios tienen más de ${SCHEDULE_STALE_DAYS} días y pueden haber cambiado.`
               : ''}
         </p>
+
+        <div className="schedule-import">
+          <div>
+            <strong>Horarios oficiales</strong>
+            <p className="hint">
+              Importa un JSON con el formato de horarios (versión 1, fecha y
+              lista de circuitos). Se valida antes de guardar y los circuitos
+              que hayas editado a mano se conservan.
+            </p>
+          </div>
+          <button
+            className="btn btn-quiet btn-small"
+            type="button"
+            onClick={() => scheduleInputRef.current?.click()}
+            disabled={busy}
+          >
+            <Icon name="upload" size={18} />
+            Importar horarios
+          </button>
+          <input
+            ref={scheduleInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportSchedulesFile}
+            hidden
+          />
+        </div>
       </section>
 
       {!native && (
@@ -542,7 +614,8 @@ export function SettingsPage() {
       <footer className="last-update">
         <Icon name="clock" size={15} />
         <span>
-          Datos guardados localmente mediante IndexedDB. Versión 1.0.0.
+          Datos guardados localmente mediante IndexedDB. Versión{' '}
+          {__APP_VERSION__}.
         </span>
       </footer>
     </div>

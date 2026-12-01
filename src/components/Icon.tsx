@@ -28,6 +28,7 @@ export type IconName =
   | 'wifi'
   | 'wifi-off'
   | 'pin'
+  | 'share'
   | 'arrow-right';
 
 interface IconProps {
@@ -181,6 +182,14 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   'arrow-right': <path d="M5 12h14M13 6l6 6-6 6" />,
+  share: (
+    <>
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 24, className }: IconProps) {

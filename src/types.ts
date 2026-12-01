@@ -92,6 +92,18 @@ export interface UserSettings {
  */
 export type PowerStatus = 'power' | 'outage' | 'unknown';
 
+/**
+ * Aviso local de «hay luz / se fue la luz». Sirve como historial personal de
+ * cumplimiento del horario; no se envía a ningún servidor.
+ */
+export interface PowerReport {
+  id: string;
+  circuitId: string;
+  status: 'on' | 'off';
+  /** Fecha ISO del aviso. */
+  at: string;
+}
+
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   selectedCircuitId: '',
   notificationLeadMinutes: 15,

@@ -288,8 +288,13 @@ Antes de considerar el APK terminado, probar y corregir:
 El APK generado con `assembleDebug` es para probar. Para una versión de
 publicación:
 
-- Crear un keystore y no perderlo.
-- Configurar `signingConfigs` en `android/app/build.gradle`.
+- Crear un keystore y no perderlo. El proyecto ya lee `android/keystore.properties`
+  (ignorado por Git) con `storeFile`, `storePassword`, `keyAlias` y
+  `keyPassword`; si el archivo existe, `build.gradle` firma el release con él.
+  Si no existe, el release se genera sin firmar y el debug sigue funcionando.
+- `versionName` sale de `package.json` y `versionCode` se deriva como
+  `major * 10000 + minor * 100 + patch` (por ejemplo, `1.1.0` → `10100`). Sube la
+  versión en `package.json` antes de cada APK que distribuyas.
 - Generar `bundleRelease` (AAB) para Play Store o `assembleRelease` (APK) para
   distribución directa.
 - Guardar el keystore fuera del repositorio y añadirlo a `.gitignore`.

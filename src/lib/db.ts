@@ -1,5 +1,5 @@
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { Circuit, Device, UserSettings } from '../types';
+import type { Circuit, Device, PowerReport, UserSettings } from '../types';
 
 interface RotationDB extends DBSchema {
   circuits: {
@@ -18,10 +18,16 @@ interface RotationDB extends DBSchema {
     key: string;
     value: string;
   };
+  reports: {
+    key: string;
+    value: PowerReport;
+  };
 }
 
 const DB_NAME = 'rotacion-circuitos';
-const DB_VERSION = 1;
+/** v2 añade el historial local de avisos «hay luz / se fue la luz». */
+const DB_VERSION = 2;
+const MAX_STORED_REPORTS = 200;
 const SETTINGS_KEY = 'user-settings';
 const LAST_UPDATE_KEY = 'last-schedule-update';
 const DEMO_KEY = 'schedules-are-demo';
@@ -31,18 +37,24 @@ let dbPromise: Promise<IDBPDatabase<RotationDB>> | null = null;
 function getDb(): Promise<IDBPDatabase<RotationDB>> {
   if (!dbPromise) {
     dbPromise = openDB<RotationDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains('circuits')) {
-          db.createObjectStore('circuits', { keyPath: 'id' });
+      upgrade(db, oldVersion) {
+        // Plan de migración explícito: cada versión crea solo lo que falta.
+        if (oldVersion < 1) {
+          if (!db.objectStoreNames.contains('circuits')) {
+            db.createObjectStore('circuits', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('devices')) {
+            db.createObjectStore('devices', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('settings')) {
+            db.createObjectStore('settings');
+          }
+          if (!db.objectStoreNames.contains('meta')) {
+            db.createObjectStore('meta');
+          }
         }
-        if (!db.objectStoreNames.contains('devices')) {
-          db.createObjectStore('devices', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('settings')) {
-          db.createObjectStore('settings');
-        }
-        if (!db.objectStoreNames.contains('meta')) {
-          db.createObjectStore('meta');
+        if (oldVersion < 2 && !db.objectStoreNames.contains('reports')) {
+          db.createObjectStore('reports', { keyPath: 'id' });
         }
       },
     });
@@ -124,6 +136,19 @@ export async function setStoredSchedulesAreDemo(value: boolean): Promise<void> {
     value ? 'true' : 'false',
     DEMO_KEY,
   );
+}
+
+export async function getAllReports(): Promise<PowerReport[]> {
+  const reports = await (await getDb()).getAll('reports');
+  return reports.sort((a, b) => b.at.localeCompare(a.at)).slice(0, MAX_STORED_REPORTS);
+}
+
+export async function putReport(report: PowerReport): Promise<void> {
+  await (await getDb()).put('reports', report);
+}
+
+export async function deleteReportRecord(id: string): Promise<void> {
+  await (await getDb()).delete('reports', id);
 }
 
 /**

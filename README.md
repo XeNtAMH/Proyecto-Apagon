@@ -16,13 +16,22 @@ datos personales se guardan en el navegador.
   conexión una vez cargados los puntos) y mapa Leaflet con geolocalización
   opcional. La búsqueda geográfica es local, con un radio de 15 km.
 - Catálogo de dispositivos por categoría y modelo, con cálculo de carga para
-  power banks, UPS, laptops y otros equipos.
+  power banks, UPS, laptops y otros equipos. Si tienes varios guardados, Inicio
+  propone un **plan de carga** que reparte la próxima ventana entre ellos.
+- **Historial local «¿Hay luz ahora?»**: marcas si había luz o no, la app lo
+  compara con el horario y resume los últimos 7 días. No se envía a internet.
+- **Compartir horario** como texto por la hoja nativa del sistema (o copiarlo al
+  portapapeles si no está disponible).
 - Avisos locales configurables antes del apagón. En Android se programan hasta
   7 apagones encadenados.
 - Exportación e importación de todos los datos en JSON. Antes de importar se
-  exporta automáticamente una copia de seguridad.
+  exporta automáticamente una copia de seguridad. También se puede importar un
+  JSON de horarios oficiales desde Ajustes.
 - Temas claro, oscuro y automático.
-- Funcionamiento sin conexión después de la primera visita.
+- Funcionamiento sin conexión después de la primera visita. Las teselas del mapa
+  que ya has visto quedan en caché, con un límite pequeño.
+- Aviso de **nueva versión** de la PWA: no se recarga sola; el usuario decide
+  cuándo actualizar.
 - Interfaz usable desde 320 px, con controles de al menos 44 × 44 px.
 
 ## Stack
@@ -73,7 +82,7 @@ sin conexión desde DevTools > Network > Offline.
 | `npm test` | Ejecuta los tests una vez. |
 | `npm run test:watch` | Ejecuta Vitest en modo interactivo. |
 | `npm run build` | Typecheck y build de producción con la PWA. |
-| `npm run catalog:build` | Regenera `public/data/devices.json` y el respaldo desde `catalog/raw`. |
+| `npm run catalog:build` | Regenera `src/data/devices.generated.ts` desde `catalog/raw` (única copia del catálogo). |
 | `npm run geo:points` | Descarga y valida `public/geo/circuits-points.json`; aborta si el resultado empeora. |
 | `npm run preview` | Sirve el contenido de `dist/` para probar la PWA. |
 
@@ -196,11 +205,12 @@ equipo. La pantalla está pensada para quien no distingue un «power bank» de u
   quien no sabe qué es su equipo: no hay que adivinar la categoría.
 - Dentro de un tipo hay filtro por marca y la opción «No sé cuál es», que usa
   valores conservadores y avisa de que son estimados.
-- El catálogo son 1.003 equipos en `public/data/devices.json`, generado desde
-  `catalog/raw` con `npm run catalog:build`. Se carga bajo demanda en un chunk
-  aparte (`src/lib/deviceCatalog.ts`), nunca en el JS inicial.
-- Sin conexión, o si la descarga falla, se usa `src/data/fallbackDevices.ts`,
-  que viaja en el bundle: la lista nunca queda vacía en el primer arranque.
+- El catálogo son 1.003 equipos en `src/data/devices.generated.ts`, generado
+  desde `catalog/raw` con `npm run catalog:build`. Es una única copia: se carga
+  bajo demanda en un chunk aparte (`src/lib/deviceCatalog.ts`), nunca en el JS
+  inicial ni en una descarga paralela.
+- Como el catálogo viaja en ese chunk, funciona en el primer arranque sin red y
+  no hay un `devices.json` separado que pueda desincronizarse.
 - Al guardar se copian capacidad, potencia y eficiencia al dispositivo, junto
   con `presetId` como metadato de origen. Cambiar el catálogo no altera equipos
   ya guardados.
@@ -287,16 +297,38 @@ La app solicita permiso en el momento de activar los avisos.
 - No hay servidor de notificaciones push.
 - Nunca se muestra un aviso retroactivo si ya pasó el momento previsto.
 
+## Compartir, historial y plan de carga
+
+- **Compartir horario**: en Circuito, el botón «Compartir horario» genera un
+  texto con el nombre, el municipio y las ventanas con luz. Usa la hoja nativa
+  (`navigator.share`) y, si no existe o falla, copia el texto al portapapeles. No
+  se envía nada a un servidor propio.
+- **¿Hay luz ahora?**: en Inicio puedes marcar «Hay luz» o «Se fue la luz». Se
+  guarda un historial local de hasta 200 avisos en IndexedDB (almacén `reports`),
+  se compara el último con el horario y se resumen los últimos 7 días. No hay
+  backend ni reporte comunitario: es tu historial personal.
+- **Plan de carga**: si hay dos o más dispositivos guardados, Inicio reparte la
+  próxima ventana entre ellos. Ordena primero los que terminan antes y muestra
+  los minutos asignados y el porcentaje estimado. Es una recomendación; la
+  potencia real del enchufe puede ser menor.
+
+## Actualizaciones de la PWA
+
+El Service Worker usa `registerType: 'prompt'`. Cuando hay una versión nueva, la
+app muestra un banner «Hay una versión nueva disponible» con «Recargar» o
+«Ahora no»; no fuerza la recarga de una pestaña abierta. En Android el WebView
+sirve el contenido del APK, así que las novedades llegan al instalar un APK
+nuevo, no por este banner.
+
 ## Estructura del proyecto
 
 ```text
 .github/workflows/ci.yml  Typecheck, tests y build en cada push/PR
 catalog/
   raw/                   Equipos de origen (JSON por familia)
-  build.mjs              Genera public/data/devices.json y el respaldo
+  build.mjs              Genera src/data/devices.generated.ts
 public/
   favicon.svg
-  data/devices.json      Catálogo de 1.003 equipos (columnas comprimidas)
   geo/circuits-points.json  Puntos y municipios de circuitos
   icons/                 Iconos normales y maskable de la PWA
   schedules.json         Horarios de ejemplo (demo: true)
@@ -304,16 +336,16 @@ scripts/
   download-circuits.mjs  Descarga y valida los puntos de circuitos
 src/
   components/            Iconos SVG, navegación inferior y error boundary
-  data/                  Respaldo de horarios y del catálogo + tests de datos
+  data/                  Respaldo de horarios y catálogo generado + tests de datos
   hooks/                 Tema, ruta, conexión, instalación y avisos
   lib/                   Horarios, fechas, IDB, validación, API, búsqueda de
-                         circuitos, backups y catálogo de equipos
+                         circuitos, plan de carga, compartir, backups y catálogo
   pages/                 Inicio, Circuito, Mi circuito, Dispositivos y Ajustes
   store/                 Estado global con Zustand
-  App.tsx                Shell, hidratación y navegación
+  App.tsx                Shell, hidratación, banner de versión y navegación
   main.tsx               Montaje de React y registro del Service Worker
   styles.css             Sistema visual responsive y temas
-  sw.ts                  Service Worker con precache y SWR
+  sw.ts                  Service Worker con precache, SWR y caché de teselas
   types.ts               Contratos de datos
   vite-env.d.ts          Tipos de Vite/PWA y de VITE_SCHEDULES_URL
 index.html
@@ -325,9 +357,8 @@ tsconfig.sw.json
 ## Verificación realizada
 
 - `npm run typecheck`: correcto para la app y el Service Worker.
-- `npm test`: **96 tests en 7 archivos** (94 se ejecutan con la zona horaria
-  local; los 2 de cambio de horario solo corren con `TZ=America/Havana`, como
-  hace el CI):
+- `npm test`: **103 tests en 9 archivos** con `TZ=America/Havana` como en el CI
+  (101 en local; los 2 de cambio de horario se omiten sin esa variable):
   - `schedule.test.ts`: 32 con `TZ=America/Havana` (30 en local: ventanas,
     medianoche, «sin datos», apagones encadenados, carga, formato y 2 de DST).
   - `validation.test.ts`: 16 (tipos hostiles, límites, duplicados, municipio y
@@ -336,22 +367,25 @@ tsconfig.sw.json
   - `circuitLookup.test.ts`: 11 (incluye 4 de Haversine).
   - `circuitSearch.test.ts`: 9 (nombre, municipio, tildes y plurales).
   - `devicePresets.test.ts`: 7.
+  - `chargePlan.test.ts`: 4 (orden, reparto y equipos inválidos).
+  - `scheduleShare.test.ts`: 3 (texto semanal, sin datos y por fechas).
   - `dataConsistency.test.ts`: 3 (los IDs de `schedules.json` existen en los
     puntos y los nombres coinciden).
 - `npm run build`: correcto.
-- JavaScript inicial: 201.13 kB minificado → **64.95 kB gzip**, por debajo del
+- JavaScript inicial: 207.13 kB minificado → **66.71 kB gzip**, por debajo del
   límite de 90 kB. Leaflet no forma parte del bundle inicial.
 - Chunks bajo demanda: Leaflet 149.90 kB → **43.48 kB gzip** (CSS 6.46 kB gzip),
-  catálogo de equipos 97.66 kB → 16.17 kB gzip, Dispositivos 16.22 kB → 5.03 kB
-  gzip, Mi circuito 12.64 kB → 4.82 kB gzip, Circuito 10.99 kB → 3.59 kB gzip y
-  Ajustes 9.93 kB → 3.55 kB gzip.
-- Precache del Service Worker: 29 entradas (520.04 KiB). Leaflet, su CSS y los
+  catálogo de equipos 96.71 kB → 15.73 kB gzip, Dispositivos 16.20 kB → 5.03 kB
+  gzip, Mi circuito 12.64 kB → 4.82 kB gzip, Circuito 12.77 kB → 4.17 kB gzip y
+  Ajustes 11.23 kB → 3.83 kB gzip.
+- Precache del Service Worker: 29 entradas (529.53 KiB). Leaflet, su CSS y los
   puntos de circuitos quedan fuera.
-- Catálogo de equipos: 1.003 equipos en `public/data/devices.json` (~96 kB) y el
-  mismo contenido como respaldo tipado en `src/data/fallbackDevices.ts`.
+- Catálogo de equipos: 1.003 equipos en una única copia generada,
+  `src/data/devices.generated.ts`, que viaja en el chunk bajo demanda.
 - `public/geo/circuits-points.json`: 6.855 puntos y 1.286 circuitos (~792 kB).
   Se descarga al abrir el mapa o el buscador y el Service Worker lo guarda con
-  `CacheFirst`.
+  `CacheFirst`. Las teselas de OSM que ya se han visto usan otra caché con
+  límite de 300 entradas y 30 días.
 - Recarga offline probada con Service Worker controlando la página: shell,
   circuitos, navegación y banner de conexión funcionan sin red.
 - Sin desbordamiento horizontal comprobado a 320 px en Inicio, Circuito y

@@ -1,5 +1,5 @@
-// Archivo autogenerado. No editar a mano.
-export const FALLBACK_DEVICES = {
+// Archivo autogenerado por catalog/build.mjs. No editar a mano.
+export const GENERATED_DEVICE_CATALOG = {
   "version": 1,
   "updatedAt": "2026-11-20T20:03:27.772Z",
   "columns": [

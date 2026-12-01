@@ -39,6 +39,9 @@ export default function App() {
   const hydrate = useAppStore((state) => state.hydrate);
   const circuits = useAppStore((state) => state.circuits);
   const settings = useAppStore((state) => state.settings);
+  const updateAvailable = useAppStore((state) => state.updateAvailable);
+  const applyUpdate = useAppStore((state) => state.applyUpdate);
+  const dismissUpdate = useAppStore((state) => state.dismissUpdate);
 
   const { route, hrefFor } = useHashRoute();
   const online = useOnlineStatus();
@@ -149,6 +152,31 @@ export default function App() {
         <div className="offline-banner" role="status">
           <Icon name="wifi-off" size={18} />
           <span>Sin conexión · mostrando datos guardados</span>
+        </div>
+      )}
+
+      {updateAvailable && (
+        <div className="update-banner" role="status">
+          <Icon name="download" size={18} />
+          <span>Hay una versión nueva disponible.</span>
+          <div className="update-banner-actions">
+            <button
+              className="btn btn-small btn-primary"
+              type="button"
+              onClick={() => {
+                void applyUpdate?.();
+              }}
+            >
+              Recargar
+            </button>
+            <button
+              className="btn btn-small btn-quiet"
+              type="button"
+              onClick={dismissUpdate}
+            >
+              Ahora no
+            </button>
+          </div>
         </div>
       )}
 

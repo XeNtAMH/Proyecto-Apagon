@@ -28,10 +28,8 @@ const iconUrl = () =>
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
-});
-
+// Con registerType 'prompt' el SW nuevo espera hasta que el usuario acepta.
+// workbox-window envía SKIP_WAITING al pulsar «Recargar» en la app.
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
@@ -70,18 +68,29 @@ registerRoute(
   }),
 );
 
-// El catálogo de dispositivos (hasta 1003 equipos) se sirve desde caché y se
-// refresca en segundo plano para no bloquear el arranque.
+// Teselas del mapa: solo se guardan las que el usuario ya ha visto, con un
+// límite pequeño para respetar la política de uso de OpenStreetMap. No hay
+// descarga masiva ni precarga de zonas completas.
+//
+// Las teselas se piden en modo `no-cors`, así que la respuesta es «opaque»
+// (`status === 0`). Workbox solo guarda por defecto respuestas 200, por eso este
+// plugin permite cachear también las opacas.
+const cacheOpaqueTiles = {
+  cacheWillUpdate: async ({ response }: { response: Response }) =>
+    response.status === 0 || response.status === 200 ? response : null,
+};
+
 registerRoute(
   ({ url }) =>
-    url.origin === self.location.origin &&
-    url.pathname.endsWith('/data/devices.json'),
-  new StaleWhileRevalidate({
-    cacheName: 'device-catalog',
+    url.origin === 'https://tile.openstreetmap.org' &&
+    url.pathname.endsWith('.png'),
+  new CacheFirst({
+    cacheName: 'osm-tiles',
     plugins: [
+      cacheOpaqueTiles,
       new ExpirationPlugin({
-        maxEntries: 2,
-        maxAgeSeconds: 7 * 24 * 60 * 60,
+        maxEntries: 300,
+        maxAgeSeconds: 30 * 24 * 60 * 60,
       }),
     ],
   }),
@@ -193,6 +202,15 @@ async function restoreNotification(): Promise<void> {
 void restoreNotification();
 
 self.addEventListener('message', (event: ExtendableMessageEvent) => {
+  if (
+    event.data &&
+    typeof event.data === 'object' &&
+    (event.data as { type?: unknown }).type === 'SKIP_WAITING'
+  ) {
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
+
   const message = event.data as ServiceWorkerMessage | undefined;
   if (!message || typeof message !== 'object') return;
 

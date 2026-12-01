@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { useNow } from '../hooks/useNow';
 import { SCHEDULE_STALE_DAYS } from '../lib/constants';
@@ -10,6 +10,7 @@ import {
   toDateKey,
 } from '../lib/dates';
 import { notificationsSupported } from '../lib/notifications';
+import { buildChargePlan } from '../lib/chargePlan';
 import {
   estimateChargePercent,
   formatCountdown,
@@ -46,6 +47,10 @@ export function HomePage() {
     (state) => state.lastScheduleUpdate,
   );
   const schedulesAreDemo = useAppStore((state) => state.schedulesAreDemo);
+  const reports = useAppStore((state) => state.reports);
+  const addPowerReport = useAppStore((state) => state.addPowerReport);
+  const [reporting, setReporting] = useState(false);
+  const [reportMessage, setReportMessage] = useState<string | null>(null);
   const now = useNow(1000);
 
   const selectedCircuit = circuits.find(
@@ -81,6 +86,20 @@ export function HomePage() {
         : null,
     [selectedCircuit, nowMinute],
   );
+  const chargePlan = useMemo(() => {
+    const window = windows[0];
+    if (!window || devices.length < 2) return null;
+    const active =
+      window.start.getTime() <= nowMinute.getTime() &&
+      nowMinute.getTime() < window.end.getTime();
+    const availableMinutes = active
+      ? Math.max(
+          1,
+          Math.ceil((window.end.getTime() - nowMinute.getTime()) / 60_000),
+        )
+      : window.durationMin;
+    return buildChargePlan(devices, availableMinutes);
+  }, [windows, devices, nowMinute]);
 
   if (!selectedCircuit) {
     return (
@@ -158,6 +177,58 @@ export function HomePage() {
     staleDays !== null &&
     staleDays > SCHEDULE_STALE_DAYS;
 
+  const circuitReports = reports.filter(
+    (report) => report.circuitId === selectedCircuit.id,
+  );
+  const weekAgo = nowMinute.getTime() - 7 * 86_400_000;
+  const weekReports = circuitReports.filter(
+    (report) => Date.parse(report.at) >= weekAgo,
+  );
+  const weekOn = weekReports.filter((report) => report.status === 'on').length;
+  const lastReport = circuitReports[0];
+
+  let lastStatusMatch: 'match' | 'mismatch' | 'unknown' | null = null;
+  if (lastReport) {
+    const expected = getCurrentStatus(
+      selectedCircuit.schedule,
+      new Date(lastReport.at),
+    );
+    lastStatusMatch =
+      expected === 'unknown'
+        ? 'unknown'
+        : (expected === 'power' && lastReport.status === 'on') ||
+            (expected === 'outage' && lastReport.status === 'off')
+          ? 'match'
+          : 'mismatch';
+  }
+  const reportSummary = {
+    lastReport,
+    weekOn,
+    weekOff: weekReports.length - weekOn,
+    lastStatusMatch,
+  };
+
+  const handlePowerReport = async (status: 'on' | 'off') => {
+    setReporting(true);
+    setReportMessage(null);
+    try {
+      await addPowerReport(status);
+      setReportMessage(
+        status === 'on'
+          ? 'Registrado: hay luz.'
+          : 'Registrado: se fue la luz.',
+      );
+    } catch (error) {
+      setReportMessage(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo guardar el aviso.',
+      );
+    } finally {
+      setReporting(false);
+    }
+  };
+
   return (
     <div className="page home-page">
       <header className="home-header">
@@ -233,6 +304,66 @@ export function HomePage() {
         </div>
       </section>
 
+      <section className="report-card" aria-labelledby="report-title">
+        <div className="section-heading">
+          <h2 id="report-title">¿Hay luz ahora?</h2>
+          <span className="section-count">{reportSummary.weekOn + reportSummary.weekOff}</span>
+        </div>
+        <p className="report-copy">
+          Marca lo que ves para llevar tu propio historial. No se envía a
+          internet y sirve para comparar la realidad con el horario.
+        </p>
+        <div className="report-actions">
+          <button
+            className="btn btn-quiet btn-small"
+            type="button"
+            onClick={() => void handlePowerReport('on')}
+            disabled={reporting}
+          >
+            <Icon name="bolt" size={17} />
+            Hay luz
+          </button>
+          <button
+            className="btn btn-quiet btn-small"
+            type="button"
+            onClick={() => void handlePowerReport('off')}
+            disabled={reporting}
+          >
+            <Icon name="plug" size={17} />
+            Se fue la luz
+          </button>
+        </div>
+        {reportMessage && (
+          <p className="report-feedback" role="status">
+            {reportMessage}
+          </p>
+        )}
+        {reportSummary.lastReport && (
+          <div className="report-last">
+            <p>
+              Último aviso:{' '}
+              <strong>
+                {reportSummary.lastReport.status === 'on'
+                  ? 'había luz'
+                  : 'no había luz'}
+              </strong>{' '}
+              · {formatDateTime(reportSummary.lastReport.at)}
+            </p>
+            <p className="hint">
+              {reportSummary.lastStatusMatch === 'match'
+                ? 'Coincide con el horario registrado.'
+                : reportSummary.lastStatusMatch === 'mismatch'
+                  ? 'No coincide con el horario registrado: puede haber un cambio.'
+                  : 'El horario no tenía datos en ese momento, así que no se puede comparar.'}
+            </p>
+          </div>
+        )}
+        <p className="report-stats">
+          Últimos 7 días: {reportSummary.weekOn} con luz ·{' '}
+          {reportSummary.weekOff} sin luz.
+        </p>
+      </section>
+
       {primaryWindow ? (
         <section
           className={`hero-card ${isActive ? 'hero-power' : 'hero-outage'}`}
@@ -305,6 +436,36 @@ export function HomePage() {
           <a className="btn btn-primary" href="#/circuito">
             Editar horario
           </a>
+        </section>
+      )}
+
+      {chargePlan && chargePlan.steps.length > 1 && (
+        <section className="section-block" aria-labelledby="charge-plan-title">
+          <div className="section-heading">
+            <h2 id="charge-plan-title">Plan de carga para esta ventana</h2>
+          </div>
+          <p className="report-copy">
+            Orden recomendado para aprovechar la ventana: primero los equipos
+            que se cargan antes. Los tiempos son una estimación.
+          </p>
+          <ol className="charge-plan">
+            {chargePlan.steps.map((step, index) => (
+              <li className="charge-plan-step" key={step.device.id}>
+                <span className="charge-plan-index" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <div className="charge-plan-copy">
+                  <strong>{step.device.name}</strong>
+                  <span>
+                    {formatDuration(step.minutes)} ·{' '}
+                    {step.fullyCharged
+                      ? '100%'
+                      : `≈ ${step.estimatedPercent}%`}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
       )}
 

@@ -347,6 +347,24 @@ svg {
   text-align: center;
 }
 
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--accent-soft, #d9f0e6);
+  color: var(--text, #0a3b31);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.update-banner-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .main-content {
   flex: 1;
   width: 100%;
@@ -497,6 +515,112 @@ svg {
 
 .eyebrow + h1 {
   margin-top: 2px;
+}
+
+.report-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.report-copy,
+.report-feedback,
+.report-stats,
+.report-last p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+.report-feedback {
+  color: var(--primary-strong);
+  font-weight: 600;
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.report-last {
+  display: grid;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.report-last strong {
+  color: var(--text);
+}
+
+.report-stats {
+  font-weight: 600;
+}
+
+.schedule-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.schedule-import > div {
+  flex: 1;
+  min-width: 220px;
+}
+
+.schedule-import strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.charge-plan {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.charge-plan-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface);
+}
+
+.charge-plan-index {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 0.8125rem;
+  font-weight: 800;
+}
+
+.charge-plan-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.charge-plan-copy span {
+  color: var(--text-muted);
+  font-size: 0.875rem;
 }
 
 .last-update {

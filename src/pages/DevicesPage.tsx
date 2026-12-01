@@ -167,8 +167,8 @@ export function DevicesPage() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   // El catálogo vive en un chunk aparte: nunca entra en el JS inicial.
-  // `loadDeviceCatalog` intenta `data/devices.json` y cae al respaldo del
-  // bundle si no hay red, así que la pantalla siempre tiene equipos.
+  // Se importa desde `src/data/devices.generated.ts`, así que funciona sin
+  // red y no hay una segunda copia descargable que pueda desincronizarse.
   useEffect(() => {
     if (catalog) return;
     let cancelled = false;
@@ -623,10 +623,10 @@ export function DevicesPage() {
                 ))}
               </div>
 
-              {catalog.source === 'local' && (
+              {catalog.source === 'bundled' && (
                 <p className="hint">
-                  Catálogo guardado en el dispositivo (sin conexión). Se
-                  actualizará la próxima vez que abras la app con internet.
+                  Catálogo incluido en la app: funciona sin conexión y se
+                  actualiza al instalar una versión nueva.
                 </p>
               )}
             </div>

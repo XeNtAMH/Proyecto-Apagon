@@ -1,4 +1,22 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
+
+// Una sola fuente de versión: package.json. versionCode se deriva como
+// major * 10000 + minor * 100 + patch (1.1.0 -> 10100) para que cada APK
+// publicado tenga un código distinto sin editarlo a mano.
+def packageJson = new JsonSlurper().parseText(rootProject.file('../package.json').text)
+def versionParts = packageJson.version.tokenize('.').collect { it as int }
+def computedVersionCode =
+    versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
+
+// La firma de release es opcional: si no existe keystore.properties, el build
+// de depuración sigue funcionando y el release se genera sin firmar.
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
 
 android {
     namespace "com.guevara.rotacioncircuitos"
@@ -7,8 +25,8 @@ android {
         applicationId "com.guevara.rotacioncircuitos"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode computedVersionCode
+        versionName packageJson.version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +34,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (keystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 # CONTINUAR — Rotación de Circuitos
 
-Fecha de corte: 2026-11-30
-Estado: **entrega funcional y verificada**. La PWA compila, pasa 94 tests y
+Fecha de corte: 2026-12-01
+Estado: **entrega funcional y verificada**. La PWA compila, pasa 103 tests y
 abre sin conexión después de una primera carga.
 
 Este archivo es un traspaso breve. La documentación principal está en
@@ -24,19 +24,20 @@ Service Worker está desactivado en desarrollo a propósito.
 ## Verificado
 
 - `npm run typecheck`: app y Service Worker sin errores.
-- `npm test`: **96 tests en 7 archivos** con `TZ=America/Havana` como en el CI
-  (94 en local, porque los 2 de cambio de horario se omiten sin esa variable):
+- `npm test`: **103 tests en 9 archivos** con `TZ=America/Havana` como en el CI
+  (101 en local, porque los 2 de cambio de horario se omiten sin esa variable):
   32 de horarios, 16 de validación, 18 de búsqueda de equipos, 11 de
-  circuitos/Haversine, 9 del buscador de circuitos, 7 del catálogo anterior y 3
-  de coherencia de datos.
-- `npm run build`: correcto; JS inicial 64.95 kB gzip (límite 90 kB).
+  circuitos/Haversine, 9 del buscador de circuitos, 7 del catálogo anterior, 4
+  del plan de carga, 3 de compartir horario y 3 de coherencia de datos.
+- `npm run build`: correcto; JS inicial 66.71 kB gzip (límite 90 kB).
 - Chunks bajo demanda verificados: Dispositivos, Mi circuito, catálogo de
   dispositivos, Circuito y Ajustes. La PWA los precachea, así que siguen
   disponibles offline. Leaflet (43.48 kB gzip + 6.46 kB CSS) queda fuera del
   bundle inicial y del precache: solo se descarga al abrir «Buscar en el mapa».
-- Precache: 29 entradas (520.04 KiB). Los 6.855 puntos de
+- Precache: 29 entradas (529.59 KiB). Los 6.855 puntos de
   `circuits-points.json` no se precachean; el Service Worker los guarda en
-  `CacheFirst` al abrir el mapa o el buscador.
+  `CacheFirst` al abrir el mapa o el buscador. Las teselas de OSM ya vistas usan
+  una caché aparte (máximo 300, 30 días).
 - Datos de ejemplo coherentes: los IDs `1233`, `1242` y `1227` de
   `public/schedules.json` existen en `circuits-points.json`, con el mismo nombre
   y municipio. El test `src/data/dataConsistency.test.ts` lo comprueba.
@@ -69,7 +70,17 @@ versión.
 - Respaldo automático antes de importar y avisos de alarmas exactas:
   `src/pages/SettingsPage.tsx`.
 - Catálogo de equipos: `catalog/raw`, `catalog/build.mjs`,
-  `src/lib/deviceCatalog.ts` y `src/pages/DevicesPage.tsx`.
+  `src/data/devices.generated.ts`, `src/lib/deviceCatalog.ts` y
+  `src/pages/DevicesPage.tsx`.
+- Plan de carga multi-equipo: `src/lib/chargePlan.ts` y su test.
+- Compartir horario: `src/lib/scheduleShare.ts` y su test.
+- Historial «¿Hay luz ahora?»: almacén `reports` en `src/lib/db.ts`, estado en
+  `src/store/useAppStore.ts` y tarjeta en `src/pages/HomePage.tsx`.
+- Importar horarios oficiales a mano: `parseOfficialSchedules` en
+  `src/lib/validation.ts`, `importOfficialSchedules` en el store y el selector de
+  archivo en `src/pages/SettingsPage.tsx`.
+- Aviso de nueva versión de la PWA: `src/main.tsx`, `src/App.tsx` y
+  `registerType: 'prompt'` en `vite.config.ts`.
 - Shell, navegación y error boundary: `src/App.tsx` y
   `src/components/ErrorBoundary.tsx`.
 - Estilos y temas: `src/styles.css`.
@@ -116,10 +127,14 @@ navegador real:
 
 ## Limitaciones conocidas
 
-- Sin backend no hay push garantizado en segundo plano.
-- Los horarios incluidos son de ejemplo, no datos de la empresa eléctrica.
+- Sin backend no hay push garantizado en segundo plano ni reporte comunitario:
+  «¿Hay luz ahora?» es un historial local de este dispositivo.
+- Los horarios incluidos son de ejemplo, no datos de la empresa eléctrica. Se
+  pueden sustituir con `VITE_SCHEDULES_URL` o importando un JSON desde Ajustes.
 - En Android, el APK lee los horarios empaquetados salvo que se configure
   `VITE_SCHEDULES_URL` y haya red.
+- No hay widget nativo de Android ni notificación persistente con el estado
+  actual; eso requiere código Kotlin y probarlo en un dispositivo.
 - SWR puede mostrar una actualización de horarios una carga tarde.
 - La estimación de carga parte de batería vacía y es orientativa.
 - No hay cuentas ni sincronización entre dispositivos.

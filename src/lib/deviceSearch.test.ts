@@ -5,7 +5,7 @@ import {
   getCategoryMeta,
   isUnknownDeviceId,
 } from './deviceCategories';
-import { DEVICE_CATEGORIES, getFallbackDevices } from './deviceCatalog';
+import { DEVICE_CATEGORIES, getCatalogDevices } from './deviceCatalog';
 import {
   brandCounts,
   buildSearchText,
@@ -16,7 +16,7 @@ import {
   sortForBrowsing,
 } from './deviceSearch';
 
-const devices = getFallbackDevices();
+const devices = getCatalogDevices();
 
 describe('metadatos de categorías', () => {
   it('cubre todas las categorías del catálogo', () => {

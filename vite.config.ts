@@ -2,6 +2,7 @@ import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
+import { version as appVersion } from './package.json';
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -44,6 +45,9 @@ function cspPlugin(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [
     react(),
     cspPlugin(),
@@ -51,7 +55,9 @@ export default defineConfig({
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
-      registerType: 'autoUpdate',
+      // La actualización se ofrece con un aviso; no se fuerza a recargar una
+      // pestaña abierta con JS viejo y rutas nuevas.
+      registerType: 'prompt',
       injectRegister: false,
       manifest: {
         id: './',

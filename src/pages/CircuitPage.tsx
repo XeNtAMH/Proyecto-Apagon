@@ -6,6 +6,7 @@ import {
   isValidTime,
   normalizeIntervals,
 } from '../lib/schedule';
+import { shareSchedule } from '../lib/scheduleShare';
 import { useAppStore } from '../store/useAppStore';
 import {
   WEEKDAYS,
@@ -344,6 +345,23 @@ export function CircuitPage() {
       setFeedback({ type: 'error', message: getErrorMessage(error) });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (!selectedCircuit) return;
+    try {
+      const result = await shareSchedule(selectedCircuit);
+      if (result === 'cancelled') return;
+      setFeedback({
+        type: 'success',
+        message:
+          result === 'copied'
+            ? 'Horario copiado al portapapeles. Pégalo donde quieras enviarlo.'
+            : 'Horario compartido.',
+      });
+    } catch (error) {
+      setFeedback({ type: 'error', message: getErrorMessage(error) });
     }
   };
 
@@ -737,29 +755,42 @@ export function CircuitPage() {
             )}
 
             <div className="editor-actions">
-              {selectedCircuit.source !== 'official' ? (
-                <div className="editor-secondary-actions">
-                  <button
-                    className="btn btn-danger-ghost"
-                    type="button"
-                    onClick={handleDelete}
-                    disabled={saving}
-                  >
-                    <Icon name="trash" size={19} />
-                    Eliminar circuito
-                  </button>
-                  {selectedCircuit.officialSnapshot && (
+              <div className="editor-secondary-actions">
+                <button
+                  className="btn btn-quiet btn-small"
+                  type="button"
+                  onClick={() => void handleShare()}
+                  disabled={saving}
+                >
+                  <Icon name="share" size={18} />
+                  Compartir horario
+                </button>
+                {selectedCircuit.source !== 'official' && (
+                  <>
                     <button
-                      className="btn btn-quiet btn-small"
+                      className="btn btn-danger-ghost"
                       type="button"
-                      onClick={() => void handleRestoreOfficial()}
+                      onClick={handleDelete}
                       disabled={saving}
                     >
-                      Restaurar horario oficial
+                      <Icon name="trash" size={19} />
+                      Eliminar circuito
                     </button>
-                  )}
-                </div>
-              ) : (
+                    {selectedCircuit.officialSnapshot && (
+                      <button
+                        className="btn btn-quiet btn-small"
+                        type="button"
+                        onClick={() => void handleRestoreOfficial()}
+                        disabled={saving}
+                      >
+                        Restaurar horario oficial
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {selectedCircuit.source === 'official' && (
                 <span className="small-note">
                   {schedulesAreDemo
                     ? 'Datos de ejemplo: no se actualizan solos.'

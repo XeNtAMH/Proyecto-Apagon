@@ -4,14 +4,17 @@ import { fetchOfficialSchedules } from '../lib/api';
 import {
   deleteCircuitRecord,
   deleteDeviceRecord,
+  deleteReportRecord,
   getAllCircuits,
   getAllDevices,
+  getAllReports,
   getLastScheduleUpdate,
   getStoredSchedulesAreDemo,
   getStoredSettings,
   putCircuit,
   putCircuits,
   putDevice,
+  putReport,
   replaceAllData,
   replaceCircuits,
   saveSettings,
@@ -29,10 +32,13 @@ import {
   DEFAULT_USER_SETTINGS,
   type Circuit,
   type Device,
+  type PowerReport,
   type UserSettings,
 } from '../types';
 
 type HydrationStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+const MAX_STORED_REPORTS = 200;
 
 interface AppStore {
   hydration: HydrationStatus;
@@ -40,10 +46,16 @@ interface AppStore {
   circuits: Circuit[];
   devices: Device[];
   settings: UserSettings;
+  reports: PowerReport[];
   lastScheduleUpdate: string | null;
   /** Los horarios publicados son de ejemplo, no datos reales verificados. */
   schedulesAreDemo: boolean;
   syncing: boolean;
+  /** Hay un Service Worker nuevo esperando a que el usuario recargue. */
+  updateAvailable: boolean;
+  applyUpdate: (() => Promise<void>) | null;
+  setUpdateReady: (apply: () => Promise<void>) => void;
+  dismissUpdate: () => void;
   hydrate: () => Promise<void>;
   refreshSchedules: () => Promise<void>;
   selectCircuit: (id: string) => Promise<void>;
@@ -61,7 +73,10 @@ interface AppStore {
     municipality: string;
   }) => Promise<void>;
   importBackup: (bundle: BackupBundle) => Promise<void>;
+  importOfficialSchedules: (file: OfficialSchedulesFile) => Promise<void>;
   createBackup: () => BackupBundle;
+  /** Registra un aviso local de «hay luz» o «se fue la luz». */
+  addPowerReport: (status: 'on' | 'off') => Promise<void>;
 }
 
 let hydrationPromise: Promise<void> | null = null;
@@ -164,9 +179,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   circuits: [],
   devices: [],
   settings: { ...DEFAULT_USER_SETTINGS },
+  reports: [],
   lastScheduleUpdate: null,
   schedulesAreDemo: true,
   syncing: false,
+  updateAvailable: false,
+  applyUpdate: null,
+
+  setUpdateReady: (apply) => set({ updateAvailable: true, applyUpdate: apply }),
+  dismissUpdate: () => set({ updateAvailable: false, applyUpdate: null }),
 
   hydrate: async () => {
     if (get().hydration === 'ready') return;
@@ -176,13 +197,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       set({ hydration: 'loading', hydrationError: null });
 
       try {
-        const [storedCircuits, devices, storedSettings, storedLastUpdate, storedDemo] =
+        const [storedCircuits, devices, storedSettings, storedLastUpdate, storedDemo, reports] =
           await Promise.all([
             getAllCircuits(),
             getAllDevices(),
             getStoredSettings(),
             getLastScheduleUpdate(),
             getStoredSchedulesAreDemo(),
+            getAllReports(),
           ]);
 
         let circuits = storedCircuits;
@@ -213,6 +235,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           circuits,
           devices,
           settings,
+          reports,
           lastScheduleUpdate: lastUpdate,
           schedulesAreDemo,
           hydration: 'ready',
@@ -506,6 +529,27 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     });
   },
 
+  importOfficialSchedules: async (file) => {
+    const circuits = mergeOfficialCircuits(get().circuits, file);
+    const settings = normalizeSettings(get().settings, circuits, get().devices);
+
+    // Una sola transacción para circuitos, dispositivos, ajustes y metadatos.
+    await replaceAllData({
+      circuits,
+      devices: get().devices,
+      settings,
+      lastScheduleUpdate: file.updatedAt,
+    });
+    await setStoredSchedulesAreDemo(file.demo);
+
+    set({
+      circuits,
+      settings,
+      lastScheduleUpdate: file.updatedAt,
+      schedulesAreDemo: file.demo,
+    });
+  },
+
   createBackup: () => {
     const { circuits, devices, settings, lastScheduleUpdate } = get();
     return {
@@ -517,6 +561,33 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       settings,
       lastScheduleUpdate,
     };
+  },
+
+  addPowerReport: async (status) => {
+    const circuitId = get().settings.selectedCircuitId;
+    if (!circuitId) {
+      throw new Error('Selecciona un circuito antes de registrar el estado.');
+    }
+
+    const report: PowerReport = {
+      id: createId('report'),
+      circuitId,
+      status,
+      at: new Date().toISOString(),
+    };
+
+    await putReport(report);
+
+    const all = [report, ...get().reports].sort((a, b) =>
+      b.at.localeCompare(a.at),
+    );
+    const kept = all.slice(0, MAX_STORED_REPORTS);
+    set({ reports: kept });
+
+    // Se recorta el historial antiguo sin bloquear la interfaz.
+    for (const old of all.slice(MAX_STORED_REPORTS)) {
+      void deleteReportRecord(old.id);
+    }
   },
 }));
 

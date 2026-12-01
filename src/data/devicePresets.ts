@@ -1,8 +1,8 @@
 /**
  * Catálogo anterior de 40 presets, conservado solo como referencia.
  *
- * @deprecated La interfaz ya no importa este módulo: usa el catálogo del
- * pipeline (`public/data/devices.json` + `src/lib/deviceCatalog.ts`) con la
+ * @deprecated La interfaz ya no importa este módulo: usa el catálogo generado
+ * (`src/data/devices.generated.ts` + `src/lib/deviceCatalog.ts`) con la
  * búsqueda de `src/lib/deviceSearch.ts`. No añadir equipos nuevos aquí.
  *
  * `batteryWh` es la capacidad nominal de la batería y `chargeWatts` la potencia

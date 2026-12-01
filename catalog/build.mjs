@@ -3,8 +3,10 @@ import path from 'path';
 
 // 1. Configuración de carpetas
 const rawDir = './catalog/raw';
-const outputJsonPath = './public/data/devices.json';
-const outputTsPath = './src/data/fallbackDevices.ts';
+// Una sola copia del catálogo: se importa en el chunk lazy de dispositivos.
+// Antes se generaba también public/data/devices.json y se descargaba aparte,
+// lo que duplicaba los datos y permitía que ambas copias se desincronizaran.
+const outputTsPath = './src/data/devices.generated.ts';
 
 function build() {
   console.log('Iniciando construcción del catálogo...');
@@ -77,19 +79,14 @@ function build() {
     devices: compactDevices,
   };
 
-  // 4. Guardar los archivos para la PWA
-  if (!fs.existsSync('./public/data')) {
-    fs.mkdirSync('./public/data', { recursive: true });
-  }
-  fs.writeFileSync(outputJsonPath, JSON.stringify(finalOutput));
-
-  const tsContent = `// Archivo autogenerado. No editar a mano.\nexport const FALLBACK_DEVICES = ${JSON.stringify(finalOutput, null, 2)} as const;\n`;
+  // 4. Guardar una única copia tipada que viaja en el chunk lazy.
+  const tsContent = `// Archivo autogenerado por catalog/build.mjs. No editar a mano.\nexport const GENERATED_DEVICE_CATALOG = ${JSON.stringify(finalOutput, null, 2)} as const;\n`;
   fs.writeFileSync(outputTsPath, tsContent);
 
   console.log(
     `\nÉxito! Catálogo generado con ${validDevices.length} equipos válidos.`,
   );
-  console.log(`Archivo JSON listo en: ${outputJsonPath}`);
+  console.log(`Archivo listo en: ${outputTsPath}`);
 }
 
 build();
