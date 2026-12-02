@@ -21,6 +21,7 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace "com.guevara.rotacioncircuitos"
     compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
     defaultConfig {
         applicationId "com.guevara.rotacioncircuitos"
         minSdkVersion rootProject.ext.minSdkVersion

@@ -3,6 +3,7 @@ import { BottomNav } from './components/BottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Icon } from './components/Icon';
 import { useHashRoute } from './hooks/useHashRoute';
+import { useAndroidWidget } from './hooks/useAndroidWidget';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useOutageNotifications } from './hooks/useOutageNotifications';
 import { useTheme } from './hooks/useTheme';
@@ -52,6 +53,7 @@ export default function App() {
 
   useTheme(settings.theme);
   useOutageNotifications(selectedCircuit, settings);
+  useAndroidWidget(selectedCircuit, hydration === 'ready');
 
   useEffect(() => {
     void hydrate();

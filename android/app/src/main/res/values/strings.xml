@@ -4,4 +4,17 @@
     <string name="title_activity_main">Rotación de Circuitos</string>
     <string name="package_name">com.guevara.rotacioncircuitos</string>
     <string name="custom_url_scheme">com.guevara.rotacioncircuitos</string>
+
+    <string name="widget_description">Estado y próxima rotación de tu circuito</string>
+    <string name="widget_status_power">CON LUZ</string>
+    <string name="widget_status_outage">SIN LUZ</string>
+    <string name="widget_status_stale">ACTUALIZA</string>
+    <string name="widget_no_data">SIN DATOS</string>
+    <string name="widget_no_data_detail">Configura el horario en la app</string>
+    <string name="widget_no_circuit">SIN CIRCUITO</string>
+    <string name="widget_no_circuit_detail">Abre la app y elige tu circuito</string>
+    <string name="widget_tap_hint">Toca para abrir la app</string>
+    <string name="widget_outage_in">Sin luz en %1$s</string>
+    <string name="widget_power_in">Luz en %1$s</string>
+    <string name="widget_stale">Abre la app para actualizar</string>
 </resources>

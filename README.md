@@ -12,7 +12,7 @@ datos personales se guardan en el navegador.
   lo presenta como un apagón.
 - Próximo apagón y las siguientes ventanas de carga.
 - Varios circuitos con horario semanal o con fechas específicas.
-- «Mi circuito» con dos caminos: buscador por nombre o municipio (funciona sin
+- «Mi circuito» con dos caminos: buscador por nombre, municipio o provincia (funciona sin
   conexión una vez cargados los puntos) y mapa Leaflet con geolocalización
   opcional. La búsqueda geográfica es local, con un radio de 15 km.
 - Catálogo de dispositivos por categoría y modelo, con cálculo de carga para
@@ -24,6 +24,9 @@ datos personales se guardan en el navegador.
   portapapeles si no está disponible).
 - Avisos locales configurables antes del apagón. En Android se programan hasta
   7 apagones encadenados.
+- **Widget de Android**: muestra el estado actual y cuánto falta para el próximo
+  cambio sin abrir la app. La PWA le entrega con antelación las transiciones y el
+  widget se repinta con alarmas del sistema. Sin horario muestra **SIN DATOS**.
 - **Fuente de horarios configurable**: en Ajustes puedes indicar una URL HTTPS
   con horarios publicados, comprobarla a mano y ver cuándo se actualizó. En
   Android permite actualizar los datos sin publicar un APK nuevo.
@@ -238,16 +241,19 @@ solo como referencia.
 La ruta `#/mi-circuito` ayuda a identificar el circuito sin saber su código.
 Hay dos formas de elegir y la selección se guarda en IndexedDB:
 
-- **Buscar por nombre o municipio**: buscador sobre
+- **Buscar por nombre, municipio o provincia**: buscador sobre
   `public/geo/circuits-points.json` con normalización de tildes, mayúsculas y
-  plurales. Incluye filtro por municipio y funciona con lector de pantalla; es
-  la alternativa accesible al mapa y la más útil sin conexión.
+  plurales. Incluye filtros encadenados por provincia y municipio (elegir una
+  provincia limita la lista de municipios) y funciona con lector de pantalla;
+  es la alternativa accesible al mapa y la más útil sin conexión. El filtro se
+  aplica a cada punto antes de deduplicar circuitos, así que un circuito que
+  cubre varios municipios aparece al buscar cualquiera de ellos.
 - **Buscar en el mapa**: Leaflet se importa dinámicamente solo al abrir esta
   opción (`import('leaflet')`) y no entra en el precache. Al tocar el mapa o
   pulsar «Usar mi ubicación actual» se busca el circuito más cercano con la
   fórmula de Haversine escrita en TypeScript.
-- La descarga de `public/geo/circuits-points.json` (~6.855 puntos y 1.286
-  circuitos) es perezosa: solo al abrir el mapa o el buscador, nunca en el
+- La descarga de `public/geo/circuits-points.json` (~6.530 puntos y 1.283
+  circuitos en 16 provincias) es perezosa: solo al abrir el mapa o el buscador, nunca en el
   arranque. El Service Worker la guarda con `CacheFirst` para las siguientes
   búsquedas sin conexión.
 - El radio máximo es de **15 km**. Si el punto más cercano está más lejos, se
@@ -264,7 +270,7 @@ Hay dos formas de elegir y la selección se guarda en IndexedDB:
 
 ## Fuentes de datos
 
-- **Puntos y municipios de circuitos**:
+- **Puntos, municipios y provincias de circuitos**:
   `https://circuitos.masvoces.net/api/points`, extraídos con
   `npm run geo:points` (20 nov 2026). El script valida coordenadas, descarta
   `(0,0)` y aborta si una provincia falla o el total cae más de un 20 %.
@@ -306,6 +312,41 @@ La app solicita permiso en el momento de activar los avisos.
 - No hay servidor de notificaciones push.
 - Nunca se muestra un aviso retroactivo si ya pasó el momento previsto.
 
+## Widget de Android
+
+El APK incluye un widget de pantalla de inicio con el circuito elegido:
+
+- Muestra **CON LUZ**, **SIN LUZ**, **SIN DATOS** o **ACTUALIZA**, y debajo
+  cuánto falta para el próximo cambio («Sin luz en 2 h 15 min»).
+- La app calcula y envía al nativo las transiciones de los próximos ~31 días
+  (`src/lib/widgetSnapshot.ts`). El widget no ejecuta JavaScript: lee ese estado,
+  se pinta y programa una alarma para el siguiente cambio
+  (`CircuitWidgetProvider.java`).
+- Al reiniciar el teléfono, cambiar la hora/zona horaria, actualizar el APK o
+  conceder alarmas exactas, un receptor vuelve a pintar y reprogramar
+  (`CircuitWidgetBootReceiver.java`). Sin permiso de alarmas exactas Android
+  puede retrasar el refresco.
+- Si el horario no tiene ventanas, muestra **SIN DATOS**. Si pasan más de ~31
+  días sin abrir la app, muestra **ACTUALIZA** en vez de afirmar un estado que ya
+  no puede garantizar.
+- Tocar el widget abre la app.
+
+Para compilar el APK:
+
+```powershell
+npm run build
+npx cap sync android
+$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"
+$env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+cd android
+.\gradlew.bat assembleDebug
+```
+
+El resultado queda en `android/app/build/outputs/apk/debug/app-debug.apk`. El
+proyecto fija Build Tools 35.0.0 y usa los espejos Maven ya declarados en
+`android/build.gradle`; también los inyecta en los módulos de Capacitor para que
+el build funcione donde Google Maven no está disponible.
+
 ## Compartir, historial y plan de carga
 
 - **Compartir horario**: en Circuito, el botón «Compartir horario» genera un
@@ -338,7 +379,7 @@ catalog/
   build.mjs              Genera src/data/devices.generated.ts
 public/
   favicon.svg
-  geo/circuits-points.json  Puntos y municipios de circuitos
+  geo/circuits-points.json  Puntos, municipios y provincias de circuitos
   icons/                 Iconos normales y maskable de la PWA
   schedules.json         Horarios de ejemplo (demo: true)
 scripts/
@@ -346,9 +387,9 @@ scripts/
 src/
   components/            Iconos SVG, navegación inferior y error boundary
   data/                  Respaldo de horarios y catálogo generado + tests de datos
-  hooks/                 Tema, ruta, conexión, instalación y avisos
+  hooks/                 Tema, ruta, conexión, instalación, avisos y widget
   lib/                   Horarios, fechas, IDB, validación, API, búsqueda de
-                         circuitos, plan de carga, compartir, backups y catálogo
+                         circuitos, plan de carga, compartir, backups, widget y catálogo
   pages/                 Inicio, Circuito, Mi circuito, Dispositivos y Ajustes
   store/                 Estado global con Zustand
   App.tsx                Shell, hidratación, banner de versión y navegación
@@ -357,6 +398,11 @@ src/
   sw.ts                  Service Worker con precache, SWR y caché de teselas
   types.ts               Contratos de datos
   vite-env.d.ts          Tipos de Vite/PWA y de VITE_SCHEDULES_URL
+android/app/src/main/java/com/guevara/rotacioncircuitos/
+  CircuitWidgetPlugin.java     Puente Capacitor → almacén del widget
+  CircuitWidgetStore.java      SharedPreferences compartidas
+  CircuitWidgetProvider.java   Pintado y alarmas del widget
+  CircuitWidgetBootReceiver.java  Rearme tras reinicio/cambio de hora
 index.html
 vite.config.ts           Build, tests, CSP y manifest PWA
 tsconfig.json
@@ -366,15 +412,16 @@ tsconfig.sw.json
 ## Verificación realizada
 
 - `npm run typecheck`: correcto para la app y el Service Worker.
-- `npm test`: **117 tests en 10 archivos** con `TZ=America/Havana` como en el
-  CI (115 en local; los 2 de cambio de horario se omiten sin esa variable):
+- `npm test`: **126 tests en 11 archivos** con `TZ=America/Havana` como en el
+  CI (124 en local; los 2 de cambio de horario se omiten sin esa variable):
   - `schedule.test.ts`: 32 con `TZ=America/Havana` (30 en local: ventanas,
     medianoche, «sin datos», apagones encadenados, carga, formato y 2 de DST).
   - `validation.test.ts`: 21 (tipos hostiles, límites, duplicados, municipio,
     copia oficial y URL de la fuente de horarios).
   - `deviceSearch.test.ts`: 18.
   - `circuitLookup.test.ts`: 11 (incluye 4 de Haversine).
-  - `circuitSearch.test.ts`: 10 (nombre, ID, municipio, tildes y plurales).
+  - `circuitSearch.test.ts`: 14 (nombre, ID, provincia, municipio, tildes y plurales).
+  - `widgetSnapshot.test.ts`: 5 (sin datos, ventanas normales, medianoche, orden y límite).
   - `devicePresets.test.ts`: 7.
   - `api.test.ts`: 7 (prioridad de fuentes, subdirectorios y HTTPS).
   - `chargePlan.test.ts`: 4 (orden, reparto y equipos inválidos).
@@ -382,20 +429,24 @@ tsconfig.sw.json
   - `dataConsistency.test.ts`: 4 (los IDs de `schedules.json` existen en los
     puntos, los nombres coinciden y el respaldo offline es idéntico).
 - `npm run build`: correcto.
-- JavaScript inicial: 208.56 kB minificado → **67.16 kB gzip**, por debajo del
+- JavaScript inicial: 209.94 kB minificado → **67.53 kB gzip**, por debajo del
   límite de 90 kB. Leaflet no forma parte del bundle inicial.
 - Chunks bajo demanda: Leaflet 149.90 kB → **43.48 kB gzip** (CSS 6.46 kB gzip),
   catálogo de equipos 96.71 kB → 15.73 kB gzip, Dispositivos 16.20 kB → 5.03 kB
-  gzip, Mi circuito 12.66 kB → 4.83 kB gzip, Circuito 12.90 kB → 4.22 kB gzip y
+  gzip, Mi circuito 13.25 kB → 4.97 kB gzip, Circuito 12.90 kB → 4.22 kB gzip y
   Ajustes 14.16 kB → 4.67 kB gzip.
-- Precache del Service Worker: 29 entradas (533.93 KiB). Leaflet, su CSS y los
+- Precache del Service Worker: 29 entradas (535.85 KiB). Leaflet, su CSS y los
   puntos de circuitos quedan fuera.
 - Catálogo de equipos: 1.003 equipos en una única copia generada,
   `src/data/devices.generated.ts`, que viaja en el chunk bajo demanda.
-- `public/geo/circuits-points.json`: 6.855 puntos y 1.286 circuitos (~792 kB).
-  Se descarga al abrir el mapa o el buscador y el Service Worker lo guarda con
-  `CacheFirst`. Las teselas de OSM que ya se han visto usan otra caché con
-  límite de 300 entradas y 30 días.
+- `public/geo/circuits-points.json`: 6.530 puntos, 1.283 circuitos y 16
+  provincias (~894 kB). Se descarga al abrir el mapa o el buscador y el Service
+  Worker lo guarda con `CacheFirst`. Las teselas de OSM que ya se han visto usan
+  otra caché con límite de 300 entradas y 30 días.
+- APK de depuración generado con JDK 21, AGP 8.7.2 y Build Tools 35.0.0
+  (~5,1 MB). El manifiesto empaquetado incluye el widget, el receptor de arranque
+  y el permiso `RECEIVE_BOOT_COMPLETED`. **No se ha instalado en un teléfono
+  físico**: falta comprobar el pintado, las alarmas y el reinicio real.
 - Recarga offline probada con Service Worker controlando la página: shell,
   circuitos, navegación y banner de conexión funcionan sin red.
 - Sin desbordamiento horizontal comprobado a 320 px en Inicio, Circuito y
@@ -439,13 +490,16 @@ Después publica el contenido de `dist/`. Verifica que `schedules.json` y
    `official-schedules`.
 4. Activar Offline y hacer una recarga fuerte.
 5. Probar cambio de circuito, guardado, recarga y exportación/importación.
-6. Probar el buscador de circuitos por nombre, municipio e ID, y el mapa sin
-   conexión (debe avisar de que las teselas no se verán).
+6. Probar el buscador de circuitos por nombre, municipio, provincia e ID, con
+   los filtros combinados, y el mapa sin conexión (debe avisar de que las
+   teselas no se verán).
 7. Publicar un JSON de prueba con otra fecha `updatedAt`, pegarlo en Ajustes >
    Fuente de horarios y comprobar que se aplica (o que avisa del error de CORS).
 8. Probar la instalación y los avisos con permiso concedido. En Android,
    comprobar también el permiso de alarmas exactas y la ubicación.
-9. Revisar Lighthouse y la consola sin errores.
+9. Añadir el widget de Android a la pantalla de inicio, comprobar el estado y la
+   cuenta regresiva, reiniciar el teléfono y verificar que se repinta.
+10. Revisar Lighthouse y la consola sin errores.
 
 ## Limitaciones conocidas
 
@@ -462,5 +516,10 @@ Después publica el contenido de `dist/`. Verifica que `schedules.json` y
 - Los cambios en `schedules.json` pueden tardar una carga adicional en verse
   por el comportamiento SWR.
 - No hay autenticación ni sincronización entre dispositivos.
-- El buscador de circuitos filtra por municipio, no por provincia: el JSON de
-  puntos no incluye provincia.
+- El widget de Android está implementado y el APK compila, pero no se ha
+  probado en un dispositivo real. Sin permiso de alarmas exactas el sistema
+  puede retrasar el refresco, y un cambio de zona horaria se corrige al volver a
+  abrir la app. Si pasan más de ~31 días sin abrirla, el widget muestra
+  **ACTUALIZA**.
+- No hay notificación persistente con el estado actual; el widget cubre la
+  consulta rápida en Android.
