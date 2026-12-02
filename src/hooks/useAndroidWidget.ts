@@ -13,6 +13,7 @@ const RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export function useAndroidWidget(
   circuit: Circuit | undefined,
   ready: boolean,
+  persistentNotification: boolean,
 ): void {
   useEffect(() => {
     if (!isNativeApp() || !ready) return;
@@ -22,7 +23,9 @@ export function useAndroidWidget(
 
     const sync = () => {
       if (disposed) return;
-      void syncAndroidWidget(circuit).catch(() => undefined);
+      void syncAndroidWidget(circuit, persistentNotification).catch(
+        () => undefined,
+      );
     };
 
     sync();
@@ -46,5 +49,5 @@ export function useAndroidWidget(
       window.clearInterval(interval);
       if (appStateListener) void appStateListener.remove();
     };
-  }, [circuit, ready]);
+  }, [circuit, ready, persistentNotification]);
 }

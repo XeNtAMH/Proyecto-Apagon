@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
+import android.view.View;
 import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,9 +31,7 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
-        for (int appWidgetId : appWidgetIds) {
-            updateWidget(context, manager, appWidgetId);
-        }
+        refreshAll(context);
         scheduleNextRefresh(context);
     }
 
@@ -53,7 +52,11 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onDisabled(Context context) {
-        cancelRefresh(context);
+        // La alarma también mantiene actualizada la notificación fija: solo se
+        // cancela si ya no queda nada que refrescar.
+        if (!CircuitWidgetStore.persistentNotificationEnabled(context)) {
+            cancelRefresh(context);
+        }
     }
 
     static void refreshAll(Context context) {
@@ -63,6 +66,7 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
         for (int id : ids) {
             updateWidget(context, manager, id);
         }
+        CircuitNotification.update(context);
     }
 
     private static void updateWidget(
@@ -74,6 +78,11 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
             context.getPackageName(),
             R.layout.circuit_widget
         );
+
+        // El cronómetro solo se muestra cuando hay una fecha futura; los
+        // estados desconocidos usan el texto estático.
+        views.setViewVisibility(R.id.widget_countdown, View.GONE);
+        views.setViewVisibility(R.id.widget_detail, View.VISIBLE);
 
         Intent launch = context
             .getPackageManager()
@@ -89,8 +98,9 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.widget_root, pending);
         }
 
-        String circuitId = CircuitWidgetStore.circuitId(context);
-        if (circuitId.isEmpty()) {
+        CircuitStatusSnapshot snapshot = CircuitStatusSnapshot.read(context);
+
+        if (snapshot.circuitId.isEmpty()) {
             views.setTextViewText(R.id.widget_title, context.getString(R.string.app_name));
             views.setTextViewText(
                 R.id.widget_status,
@@ -109,15 +119,14 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
             return;
         }
 
-        String circuitName = CircuitWidgetStore.circuitName(context);
-        String municipality = CircuitWidgetStore.municipality(context);
         views.setTextViewText(
             R.id.widget_title,
-            circuitName.isEmpty() ? context.getString(R.string.app_name) : circuitName
+            snapshot.circuitName.isEmpty()
+                ? context.getString(R.string.app_name)
+                : snapshot.circuitName
         );
 
-        JSONArray transitions = CircuitWidgetStore.transitions(context);
-        if (transitions.length() == 0) {
+        if (!snapshot.hasTransitions) {
             views.setTextViewText(
                 R.id.widget_status,
                 context.getString(R.string.widget_no_data)
@@ -129,31 +138,15 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
             );
             views.setTextViewText(
                 R.id.widget_hint,
-                municipality.isEmpty()
+                snapshot.municipality.isEmpty()
                     ? context.getString(R.string.widget_tap_hint)
-                    : municipality
+                    : snapshot.municipality
             );
             manager.updateAppWidget(appWidgetId, views);
             return;
         }
 
-        long now = System.currentTimeMillis();
-        String status = "outage";
-        long nextAt = Long.MAX_VALUE;
-
-        for (int index = 0; index < transitions.length(); index += 1) {
-            JSONObject transition = transitions.optJSONObject(index);
-            if (transition == null) continue;
-
-            long at = transition.optLong("at", 0L);
-            String value = transition.optString("status", "");
-            if (at <= now) status = value;
-            if (at > now && at < nextAt) nextAt = at;
-        }
-
-        boolean isPower = "power".equals(status);
-
-        if (nextAt == Long.MAX_VALUE) {
+        if (!snapshot.hasUpcoming) {
             // Ya pasaron todas las transiciones conocidas: no se afirma un
             // estado que puede ser falso, se pide abrir la app.
             views.setTextViewText(
@@ -169,30 +162,53 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(
                 R.id.widget_status,
                 context.getString(
-                    isPower ? R.string.widget_status_power : R.string.widget_status_outage
+                    snapshot.isPower
+                        ? R.string.widget_status_power
+                        : R.string.widget_status_outage
                 )
             );
             views.setTextColor(
                 R.id.widget_status,
-                Color.parseColor(isPower ? COLOR_POWER : COLOR_OUTAGE)
+                Color.parseColor(snapshot.isPower ? COLOR_POWER : COLOR_OUTAGE)
             );
 
-            long totalMinutes = Math.max(1L, (nextAt - now + 59_999L) / 60_000L);
-            String duration = formatMinutes(totalMinutes);
-            views.setTextViewText(
-                R.id.widget_detail,
-                context.getString(
-                    isPower ? R.string.widget_outage_in : R.string.widget_power_in,
-                    duration
-                )
-            );
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                // El cronómetro del sistema cuenta solo, sin despertar la app
+                // cada minuto. `%s` se sustituye por el tiempo restante.
+                views.setViewVisibility(R.id.widget_countdown, View.VISIBLE);
+                views.setViewVisibility(R.id.widget_detail, View.GONE);
+                views.setChronometer(
+                    R.id.widget_countdown,
+                    snapshot.nextAt,
+                    context.getString(
+                        snapshot.isPower
+                            ? R.string.widget_outage_countdown
+                            : R.string.widget_power_countdown
+                    ),
+                    true
+                );
+                views.setChronometerCountDown(R.id.widget_countdown, true);
+            } else {
+                String duration = CircuitStatusSnapshot.formatMinutes(
+                    snapshot.minutesToNext
+                );
+                views.setTextViewText(
+                    R.id.widget_detail,
+                    context.getString(
+                        snapshot.isPower
+                            ? R.string.widget_outage_in
+                            : R.string.widget_power_in,
+                        duration
+                    )
+                );
+            }
         }
 
         views.setTextViewText(
             R.id.widget_hint,
-            municipality.isEmpty()
+            snapshot.municipality.isEmpty()
                 ? context.getString(R.string.widget_tap_hint)
-                : municipality + " · " + context.getString(R.string.widget_tap_hint)
+                : snapshot.municipality + " · " + context.getString(R.string.widget_tap_hint)
         );
 
         manager.updateAppWidget(appWidgetId, views);
@@ -200,6 +216,16 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
 
     static void scheduleNextRefresh(Context context) {
         cancelRefresh(context);
+
+        AppWidgetManager appWidgetManager = AppWidgetManager.getInstance(context);
+        ComponentName component = new ComponentName(context, CircuitWidgetProvider.class);
+        boolean hasWidgets =
+            appWidgetManager.getAppWidgetIds(component).length > 0;
+
+        // Sin widget y sin notificación fija no hay nada que refrescar.
+        if (!hasWidgets && !CircuitWidgetStore.persistentNotificationEnabled(context)) {
+            return;
+        }
 
         JSONArray transitions = CircuitWidgetStore.transitions(context);
         long now = System.currentTimeMillis();
@@ -275,15 +301,5 @@ public class CircuitWidgetProvider extends AppWidgetProvider {
         );
         manager.cancel(pending);
         pending.cancel();
-    }
-
-    private static String formatMinutes(long totalMinutes) {
-        long days = totalMinutes / 1_440L;
-        long hours = (totalMinutes % 1_440L) / 60L;
-        long minutes = totalMinutes % 60L;
-
-        if (days > 0) return days + " d " + hours + " h";
-        if (hours > 0) return hours + " h " + minutes + " min";
-        return minutes + " min";
     }
 }

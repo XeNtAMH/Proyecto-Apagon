@@ -297,6 +297,11 @@ export function parseUserSettings(
       ? value.notificationsEnabled
       : fallback.notificationsEnabled;
 
+  const persistentNotificationEnabled =
+    typeof value.persistentNotificationEnabled === 'boolean'
+      ? value.persistentNotificationEnabled
+      : fallback.persistentNotificationEnabled;
+
   const activeDeviceId =
     typeof value.activeDeviceId === 'string'
       ? value.activeDeviceId
@@ -314,6 +319,7 @@ export function parseUserSettings(
     notificationLeadMinutes: lead,
     theme,
     notificationsEnabled,
+    persistentNotificationEnabled,
     activeDeviceId,
     schedulesUrl,
   };

@@ -24,9 +24,10 @@ datos personales se guardan en el navegador.
   portapapeles si no está disponible).
 - Avisos locales configurables antes del apagón. En Android se programan hasta
   7 apagones encadenados.
-- **Widget de Android**: muestra el estado actual y cuánto falta para el próximo
-  cambio sin abrir la app. La PWA le entrega con antelación las transiciones y el
-  widget se repinta con alarmas del sistema. Sin horario muestra **SIN DATOS**.
+- **Widget y notificación fija de Android**: muestran el estado actual y cuánto
+  falta para el próximo cambio sin abrir la app. La PWA entrega con antelación
+  las transiciones y ambos se actualizan con alarmas del sistema. Sin horario
+  muestran **SIN DATOS**.
 - **Fuente de horarios configurable**: en Ajustes puedes indicar una URL HTTPS
   con horarios publicados, comprobarla a mano y ver cuándo se actualizó. En
   Android permite actualizar los datos sin publicar un APK nuevo.
@@ -35,7 +36,8 @@ datos personales se guardan en el navegador.
   JSON de horarios oficiales desde Ajustes.
 - Temas claro, oscuro y automático.
 - Funcionamiento sin conexión después de la primera visita. Las teselas del mapa
-  que ya has visto quedan en caché, con un límite pequeño.
+  que ya has visto quedan en caché, con un límite pequeño y respetando la
+  política de uso de OpenStreetMap (no se precargan zonas completas).
 - Aviso de **nueva versión** de la PWA: no se recarga sola; el usuario decide
   cuándo actualizar.
 - Interfaz usable desde 320 px, con controles de al menos 44 × 44 px.
@@ -317,7 +319,8 @@ La app solicita permiso en el momento de activar los avisos.
 El APK incluye un widget de pantalla de inicio con el circuito elegido:
 
 - Muestra **CON LUZ**, **SIN LUZ**, **SIN DATOS** o **ACTUALIZA**, y debajo
-  cuánto falta para el próximo cambio («Sin luz en 2 h 15 min»).
+  cuánto falta para el próximo cambio. La cuenta regresiva usa el cronómetro del
+  sistema, así que avanza sin despertar la app cada minuto.
 - La app calcula y envía al nativo las transiciones de los próximos ~31 días
   (`src/lib/widgetSnapshot.ts`). El widget no ejecuta JavaScript: lee ese estado,
   se pinta y programa una alarma para el siguiente cambio
@@ -330,6 +333,13 @@ El APK incluye un widget de pantalla de inicio con el circuito elegido:
   días sin abrir la app, muestra **ACTUALIZA** en vez de afirmar un estado que ya
   no puede garantizar.
 - Tocar el widget abre la app.
+
+La **notificación fija** es independiente del widget y de los recordatorios de
+apagón. Se activa en Ajustes > Estado en la barra de notificaciones y muestra el
+mismo estado con una notificación permanente que no se puede deslizar. La cuenta
+regresiva también es un cronómetro del sistema. Se actualiza con la misma alarma
+y requiere el permiso de notificaciones en Android 13 o superior. Si no hay
+circuito o se desactiva, desaparece.
 
 Para compilar el APK:
 
@@ -402,6 +412,8 @@ android/app/src/main/java/com/guevara/rotacioncircuitos/
   CircuitWidgetPlugin.java     Puente Capacitor → almacén del widget
   CircuitWidgetStore.java      SharedPreferences compartidas
   CircuitWidgetProvider.java   Pintado y alarmas del widget
+  CircuitStatusSnapshot.java   Estado compartido por widget y notificación
+  CircuitNotification.java     Notificación fija con el estado actual
   CircuitWidgetBootReceiver.java  Rearme tras reinicio/cambio de hora
 index.html
 vite.config.ts           Build, tests, CSP y manifest PWA
@@ -412,12 +424,12 @@ tsconfig.sw.json
 ## Verificación realizada
 
 - `npm run typecheck`: correcto para la app y el Service Worker.
-- `npm test`: **126 tests en 11 archivos** con `TZ=America/Havana` como en el
-  CI (124 en local; los 2 de cambio de horario se omiten sin esa variable):
+- `npm test`: **127 tests en 11 archivos** con `TZ=America/Havana` como en el
+  CI (125 en local; los 2 de cambio de horario se omiten sin esa variable):
   - `schedule.test.ts`: 32 con `TZ=America/Havana` (30 en local: ventanas,
     medianoche, «sin datos», apagones encadenados, carga, formato y 2 de DST).
-  - `validation.test.ts`: 21 (tipos hostiles, límites, duplicados, municipio,
-    copia oficial y URL de la fuente de horarios).
+  - `validation.test.ts`: 22 (tipos hostiles, límites, duplicados, municipio,
+    copia oficial, URL de la fuente de horarios y notificación fija).
   - `deviceSearch.test.ts`: 18.
   - `circuitLookup.test.ts`: 11 (incluye 4 de Haversine).
   - `circuitSearch.test.ts`: 14 (nombre, ID, provincia, municipio, tildes y plurales).
@@ -429,13 +441,13 @@ tsconfig.sw.json
   - `dataConsistency.test.ts`: 4 (los IDs de `schedules.json` existen en los
     puntos, los nombres coinciden y el respaldo offline es idéntico).
 - `npm run build`: correcto.
-- JavaScript inicial: 209.94 kB minificado → **67.53 kB gzip**, por debajo del
+- JavaScript inicial: 210.18 kB minificado → **67.57 kB gzip**, por debajo del
   límite de 90 kB. Leaflet no forma parte del bundle inicial.
 - Chunks bajo demanda: Leaflet 149.90 kB → **43.48 kB gzip** (CSS 6.46 kB gzip),
   catálogo de equipos 96.71 kB → 15.73 kB gzip, Dispositivos 16.20 kB → 5.03 kB
-  gzip, Mi circuito 13.25 kB → 4.97 kB gzip, Circuito 12.90 kB → 4.22 kB gzip y
-  Ajustes 14.16 kB → 4.67 kB gzip.
-- Precache del Service Worker: 29 entradas (535.85 KiB). Leaflet, su CSS y los
+  gzip, Mi circuito 13.32 kB → 5.00 kB gzip, Circuito 12.90 kB → 4.22 kB gzip y
+  Ajustes 16.17 kB → 4.96 kB gzip.
+- Precache del Service Worker: 29 entradas (538.12 KiB). Leaflet, su CSS y los
   puntos de circuitos quedan fuera.
 - Catálogo de equipos: 1.003 equipos en una única copia generada,
   `src/data/devices.generated.ts`, que viaja en el chunk bajo demanda.
@@ -444,9 +456,10 @@ tsconfig.sw.json
   Worker lo guarda con `CacheFirst`. Las teselas de OSM que ya se han visto usan
   otra caché con límite de 300 entradas y 30 días.
 - APK de depuración generado con JDK 21, AGP 8.7.2 y Build Tools 35.0.0
-  (~5,1 MB). El manifiesto empaquetado incluye el widget, el receptor de arranque
-  y el permiso `RECEIVE_BOOT_COMPLETED`. **No se ha instalado en un teléfono
-  físico**: falta comprobar el pintado, las alarmas y el reinicio real.
+  (~5,2 MB). El manifiesto empaquetado incluye el widget, la notificación fija,
+  el receptor de arranque y el permiso `RECEIVE_BOOT_COMPLETED`. **No se ha
+  instalado en un teléfono físico**: falta comprobar el pintado, las alarmas, la
+  notificación y el reinicio real.
 - Recarga offline probada con Service Worker controlando la página: shell,
   circuitos, navegación y banner de conexión funcionan sin red.
 - Sin desbordamiento horizontal comprobado a 320 px en Inicio, Circuito y
@@ -499,7 +512,9 @@ Después publica el contenido de `dist/`. Verifica que `schedules.json` y
    comprobar también el permiso de alarmas exactas y la ubicación.
 9. Añadir el widget de Android a la pantalla de inicio, comprobar el estado y la
    cuenta regresiva, reiniciar el teléfono y verificar que se repinta.
-10. Revisar Lighthouse y la consola sin errores.
+10. Activar la notificación fija en Ajustes, comprobar que se actualiza al cambiar
+    el estado y que desaparece al desactivarla.
+11. Revisar Lighthouse y la consola sin errores.
 
 ## Limitaciones conocidas
 
@@ -516,10 +531,11 @@ Después publica el contenido de `dist/`. Verifica que `schedules.json` y
 - Los cambios en `schedules.json` pueden tardar una carga adicional en verse
   por el comportamiento SWR.
 - No hay autenticación ni sincronización entre dispositivos.
-- El widget de Android está implementado y el APK compila, pero no se ha
-  probado en un dispositivo real. Sin permiso de alarmas exactas el sistema
-  puede retrasar el refresco, y un cambio de zona horaria se corrige al volver a
-  abrir la app. Si pasan más de ~31 días sin abrirla, el widget muestra
-  **ACTUALIZA**.
-- No hay notificación persistente con el estado actual; el widget cubre la
-  consulta rápida en Android.
+- El widget y la notificación fija de Android están implementados y el APK
+  compila, pero no se han probado en un dispositivo real. Sin permiso de alarmas
+  exactas el sistema puede retrasar el refresco, y un cambio de zona horaria se
+  corrige al volver a abrir la app. Si pasan más de ~31 días sin abrirla, ambos
+  muestran **ACTUALIZA**.
+- Las teselas del mapa solo están disponibles sin conexión si ya se habían visto
+  antes. No se precargan zonas completas porque la política de OpenStreetMap lo
+  prohíbe; haría falta un proveedor propio o con condiciones que lo permitan.

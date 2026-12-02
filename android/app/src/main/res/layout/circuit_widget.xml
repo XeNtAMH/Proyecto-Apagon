@@ -30,6 +30,15 @@
         android:textSize="26sp"
         android:textStyle="bold" />
 
+    <Chronometer
+        android:id="@+id/widget_countdown"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="@color/widget_detail"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/widget_detail"
         android:layout_width="match_parent"

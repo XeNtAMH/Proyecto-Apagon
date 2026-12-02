@@ -12,6 +12,7 @@ interface CircuitWidgetPlugin {
     circuitName: string;
     municipality: string;
     updatedAt: string;
+    persistentNotification: boolean;
     transitions: WidgetTransition[];
   }): Promise<void>;
   clear(): Promise<void>;
@@ -29,6 +30,7 @@ const CircuitWidget = registerPlugin<CircuitWidgetPlugin>('CircuitWidget');
  */
 export async function syncAndroidWidget(
   circuit: Circuit | undefined,
+  persistentNotification: boolean,
   now: Date = new Date(),
 ): Promise<void> {
   if (!isNativeApp()) return;
@@ -44,6 +46,7 @@ export async function syncAndroidWidget(
     circuitName: snapshot.circuitName,
     municipality: snapshot.municipality ?? '',
     updatedAt: new Date(snapshot.updatedAt).toISOString(),
+    persistentNotification,
     transitions: snapshot.transitions,
   });
 }

@@ -635,7 +635,8 @@ export function MiCircuitoPage() {
             © OpenStreetMap
           </a>
           . La ubicación no se envía a nuestros servidores; las teselas del mapa
-          sí se descargan de OpenStreetMap.
+          sí se descargan de OpenStreetMap. Las zonas que ya has visto se guardan
+          para consultarlas sin conexión.
         </p>
       </footer>
     </div>

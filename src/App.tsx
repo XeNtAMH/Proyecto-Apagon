@@ -53,7 +53,11 @@ export default function App() {
 
   useTheme(settings.theme);
   useOutageNotifications(selectedCircuit, settings);
-  useAndroidWidget(selectedCircuit, hydration === 'ready');
+  useAndroidWidget(
+    selectedCircuit,
+    hydration === 'ready',
+    settings.persistentNotificationEnabled,
+  );
 
   useEffect(() => {
     void hydrate();

@@ -25,6 +25,9 @@ public class CircuitWidgetPlugin extends Plugin {
         String circuitName = call.getString("circuitName", "");
         String municipality = call.getString("municipality", "");
         String updatedAt = call.getString("updatedAt", "");
+        boolean persistentNotification = Boolean.TRUE.equals(
+            call.getBoolean("persistentNotification", false)
+        );
         JSArray transitions = call.getArray("transitions");
 
         CircuitWidgetStore.save(
@@ -33,6 +36,7 @@ public class CircuitWidgetPlugin extends Plugin {
             circuitName == null ? "" : circuitName,
             municipality == null ? "" : municipality,
             updatedAt == null ? "" : updatedAt,
+            persistentNotification,
             transitions == null ? new JSArray() : transitions
         );
 
@@ -46,6 +50,7 @@ public class CircuitWidgetPlugin extends Plugin {
         CircuitWidgetStore.clear(getContext());
         CircuitWidgetProvider.refreshAll(getContext());
         CircuitWidgetProvider.cancelRefresh(getContext());
+        CircuitNotification.cancel(getContext());
         call.resolve();
     }
 }

@@ -1,7 +1,7 @@
 # CONTINUAR — Rotación de Circuitos
 
 Fecha de corte: 2026-12-01
-Estado: **entrega funcional y verificada**. La PWA compila, pasa 126 tests y
+Estado: **entrega funcional y verificada**. La PWA compila, pasa 127 tests y
 abre sin conexión después de una primera carga.
 
 Este archivo es un traspaso breve. La documentación principal está en
@@ -39,19 +39,19 @@ Service Worker está desactivado en desarrollo a propósito.
 ## Verificado
 
 - `npm run typecheck`: app y Service Worker sin errores.
-- `npm test`: **126 tests en 11 archivos** con `TZ=America/Havana` como en el CI
-  (124 en local, porque los 2 de cambio de horario se omiten sin esa variable):
-  32 de horarios, 21 de validación, 18 de búsqueda de equipos, 11 de
+- `npm test`: **127 tests en 11 archivos** con `TZ=America/Havana` como en el CI
+  (125 en local, porque los 2 de cambio de horario se omiten sin esa variable):
+  32 de horarios, 22 de validación, 18 de búsqueda de equipos, 11 de
   circuitos/Haversine, 14 del buscador de circuitos, 5 de la instantánea del
   widget, 7 del catálogo anterior, 7 de la fuente de horarios, 4 del plan de
   carga, 3 de compartir horario y 4 de coherencia de datos.
-- `npm run build`: correcto; JS inicial 67.53 kB gzip (límite 90 kB).
+- `npm run build`: correcto; JS inicial 67.57 kB gzip (límite 90 kB).
 - Chunks bajo demanda verificados: Dispositivos (5.03 kB gzip), Mi circuito
-  (4.97 kB), catálogo de dispositivos (15.73 kB), Circuito (4.22 kB) y Ajustes
-  (4.67 kB). La PWA los precachea, así que siguen disponibles offline. Leaflet
+  (5.00 kB), catálogo de dispositivos (15.73 kB), Circuito (4.22 kB) y Ajustes
+  (4.96 kB). La PWA los precachea, así que siguen disponibles offline. Leaflet
   (43.48 kB gzip + 6.46 kB CSS) queda fuera del bundle inicial y del precache:
   solo se descarga al abrir «Buscar en el mapa».
-- Precache: 29 entradas (535.85 KiB). Los 6.530 puntos de
+- Precache: 29 entradas (538.12 KiB). Los 6.530 puntos de
   `circuits-points.json` no se precachean; el Service Worker los guarda en
   `CacheFirst` al abrir el mapa o el buscador. Las teselas de OSM ya vistas usan
   una caché aparte (máximo 300, 30 días).
@@ -65,9 +65,8 @@ Service Worker está desactivado en desarrollo a propósito.
   - banner “Sin conexión”;
   - navegación y datos guardados disponibles.
 - APK de depuración compilado con JDK 21, AGP 8.7.2 y Build Tools 35.0.0
-  (~5,1 MB). El manifiesto empaquetado contiene `CircuitWidgetProvider`,
-  `CircuitWidgetBootReceiver` y `RECEIVE_BOOT_COMPLETED`. **Pendiente probarlo en
-  un teléfono físico.**
+  (~5,2 MB). Incluye el widget, la notificación fija, `CircuitWidgetBootReceiver`
+  y `RECEIVE_BOOT_COMPLETED`. **Pendiente probarlo en un teléfono físico.**
 - Comprobación a 320 px sin desbordamiento horizontal.
 - `npm audit --omit=dev`: 0 vulnerabilidades de producción.
 
@@ -111,10 +110,11 @@ versión.
 - Service Worker, precache y avisos: `src/sw.ts` y
   `src/hooks/useOutageNotifications.ts`.
 - PWA/manifest, CSP y tests: `vite.config.ts`, `public/icons/` e `index.html`.
-- Widget de Android: `src/lib/widgetSnapshot.ts` (transiciones),
+- Widget y notificación de Android: `src/lib/widgetSnapshot.ts` (transiciones),
   `src/lib/androidWidget.ts` (puente), `src/hooks/useAndroidWidget.ts` (sync) y
   `android/app/src/main/java/com/guevara/rotacioncircuitos/CircuitWidget*.java`
-  (plugin, almacén, widget y receptor de arranque).
+  más `CircuitStatusSnapshot.java` y `CircuitNotification.java` (plugin, almacén,
+  widget, estado compartido, notificación fija y receptor de arranque).
 - CI: `.github/workflows/ci.yml`.
 
 ## Reglas que no conviene romper
@@ -145,10 +145,16 @@ versión.
     (o HTTP en localhost) y nunca se aplican datos con `updatedAt` anterior.
 13. Si se edita `public/schedules.json`, hay que copiar el mismo contenido a
     `src/data/fallbackSchedules.ts`; el test de coherencia falla si divergen.
-14. El widget no ejecuta JavaScript: recibe de la app transiciones absolutas
-    (~31 días), las guarda en SharedPreferences y se repinta con AlarmManager.
-    Sin horario debe mostrar SIN DATOS; cuando se agotan las transiciones,
-    ACTUALIZA. No afirmar un estado que ya no se puede garantizar.
+14. El widget y la notificación fija no ejecutan JavaScript: reciben de la app
+    transiciones absolutas (~31 días), las guardan en SharedPreferences y se
+    repintan con AlarmManager. La cuenta regresiva es un `Chronometer`, no una
+    alarma por minuto. Sin horario deben mostrar SIN DATOS; cuando se agotan las
+    transiciones, ACTUALIZA. No afirmar un estado que ya no se puede garantizar.
+15. La notificación fija es independiente de `notificationsEnabled`: una es
+    informativa y permanente; la otra es un aviso puntual antes del apagón. No
+    mezclar sus interruptores ni sus textos.
+16. Las teselas de OSM solo se cachean cuando el usuario las ve. No añadir
+    prefetch ni descargas de zonas: la política de OpenStreetMap lo prohíbe.
 
 ## Pendientes manuales opcionales
 
@@ -168,6 +174,8 @@ navegador real:
 7. Añadir el widget de Android, comprobar estado y cuenta regresiva, reiniciar el
    teléfono y verificar que se repinta. Probar también sin permiso de alarmas
    exactas.
+8. Activar la notificación fija, comprobar que se actualiza al cambiar el estado,
+   que no se puede deslizar y que desaparece al desactivarla.
 
 ## Limitaciones conocidas
 
@@ -178,12 +186,13 @@ navegador real:
 - En Android, el APK lee los horarios empaquetados salvo que se configure una
   URL en Ajustes > Fuente de horarios (o `VITE_SCHEDULES_URL`) y haya red. La
   fuente remota debe permitir CORS.
-- El widget de Android está implementado y compila, pero no se ha probado en un
-  dispositivo real. Sin alarmas exactas Android puede retrasar el refresco; un
-  cambio de zona horaria se corrige al abrir la app. Si pasan más de ~31 días sin
-  abrirla, muestra ACTUALIZA.
-- No hay notificación persistente con el estado actual; el widget cubre la
-  consulta rápida en Android.
+- El widget y la notificación fija están implementados y compilan, pero no se han
+  probado en un dispositivo real. Sin alarmas exactas Android puede retrasar el
+  refresco; un cambio de zona horaria se corrige al abrir la app. Si pasan más de
+  ~31 días sin abrirla, ambos muestran ACTUALIZA.
+- Las teselas del mapa solo se ven sin conexión si ya se habían visitado. No se
+  precargan zonas completas porque la política de OSM lo prohíbe; para eso haría
+  falta un proveedor propio o con condiciones que lo permitan.
 - SWR puede mostrar una actualización de horarios una carga tarde.
 - La estimación de carga parte de batería vacía y es orientativa.
 - No hay cuentas ni sincronización entre dispositivos.

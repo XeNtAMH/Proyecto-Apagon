@@ -193,6 +193,60 @@ export function SettingsPage() {
     }
   };
 
+  const handlePersistentNotificationToggle = async () => {
+    if (busy || !native) return;
+    setFeedback(null);
+
+    if (settings.persistentNotificationEnabled) {
+      setBusy(true);
+      try {
+        await updateSettings({ persistentNotificationEnabled: false });
+        setFeedback({
+          type: 'success',
+          message: 'Notificación fija desactivada.',
+        });
+      } catch (error) {
+        setFeedback({ type: 'error', message: getErrorMessage(error) });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    let currentPermission = await checkNotificationPermission();
+    if (currentPermission === 'default') {
+      try {
+        currentPermission = await requestNotificationPermission();
+      } catch (error) {
+        setFeedback({ type: 'error', message: getErrorMessage(error) });
+        return;
+      }
+    }
+
+    setPermission(currentPermission);
+    if (currentPermission !== 'granted') {
+      setFeedback({
+        type: 'error',
+        message:
+          'Permiso denegado. Actívalo desde los ajustes de Android para esta aplicación.',
+      });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await updateSettings({ persistentNotificationEnabled: true });
+      setFeedback({
+        type: 'success',
+        message: 'Notificación fija activada.',
+      });
+    } catch (error) {
+      setFeedback({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExactAlarm = async () => {
     const status = await requestExactAlarmPermission();
     setExactAlarm(status);
@@ -598,6 +652,58 @@ export function SettingsPage() {
           </p>
         )}
       </section>
+
+      {native && (
+        <section
+          className="settings-card"
+          aria-labelledby="persistent-notification-title"
+        >
+          <div className="settings-heading">
+            <h2 id="persistent-notification-title">
+              Estado en la barra de notificaciones
+            </h2>
+            <p>
+              Mantén visible si hay luz y cuánto falta para el próximo cambio,
+              sin abrir la app.
+            </p>
+          </div>
+
+          <div className="switch-row">
+            <div className="switch-copy">
+              <strong>Notificación fija</strong>
+              <span>
+                {settings.persistentNotificationEnabled
+                  ? 'Activa: se actualiza en cada cambio.'
+                  : 'Desactivada.'}
+              </span>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={settings.persistentNotificationEnabled}
+                onChange={handlePersistentNotificationToggle}
+                disabled={busy || !support}
+                aria-label="Mostrar una notificación fija con el estado del circuito"
+              />
+              <span className="switch-track" aria-hidden="true" />
+            </label>
+          </div>
+
+          <p className="hint">
+            Es una notificación permanente: no se puede deslizar. Se actualiza
+            con alarmas del sistema, así que sin permiso de alarmas exactas
+            puede retrasarse unos minutos.
+          </p>
+
+          {settings.persistentNotificationEnabled &&
+            permission !== 'granted' && (
+              <p className="inline-message warning">
+                La notificación fija está marcada, pero el sistema no ha
+                concedido el permiso. Actívalo en los ajustes de la aplicación.
+              </p>
+            )}
+        </section>
+      )}
 
       <section className="settings-card" aria-labelledby="source-title">
         <div className="settings-heading">

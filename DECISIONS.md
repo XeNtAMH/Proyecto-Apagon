@@ -291,8 +291,47 @@ por cambio es más barato y fiable que un `updatePeriodMillis` periódico.
 agotan las transiciones (más de ~31 días sin abrir la app), muestra
 **ACTUALIZA** en lugar de afirmar un estado obsoleto. Sin permiso de alarmas
 exactas el refresco puede retrasarse. Un cambio de zona horaria no recalcula las
-transiciones hasta que se vuelve a abrir la app. No hay notificación persistente;
-el widget cubre la consulta rápida.
+transiciones hasta que se vuelve a abrir la app. La notificación fija reutiliza
+las mismas transiciones y la misma alarma. La cuenta regresiva se pinta con
+`Chronometer` (widget y notificación), así que avanza sola sin alarmas por
+minuto.
+
+## 23. Notificación fija de Android
+
+**Decisión:** `CircuitNotification` publica una notificación `ongoing` en el
+canal `circuit_status`, con importancia baja (sin sonido), el estado actual y la
+cuenta regresiva. Se activa con un interruptor propio en Ajustes, independiente
+de los recordatorios de apagón, y se actualiza con la misma alarma que el widget.
+Se cancela al desactivarla o al quedarse sin circuito.
+
+**Motivo:** F7 pide ver el estado sin abrir la app. El widget cubre la pantalla de
+inicio, pero la notificación fija está disponible desde cualquier pantalla.
+Separarla de `notificationsEnabled` evita mezclar dos expectativas: una
+notificación es informativa y permanente; la otra es un aviso puntual antes de un
+apagón. La cuenta regresiva usa `Chronometer` en Android 7.0 o superior y texto
+estático en versiones anteriores.
+
+**Consecuencia:** requiere `POST_NOTIFICATIONS` en Android 13 o superior. Si el
+permiso se deniega, la app lo avisa en Ajustes y no publica nada. Sin alarmas
+exactas el texto puede retrasarse unos minutos. No hay servicio en primer plano
+ni se ejecuta JavaScript con la app cerrada.
+
+## 24. Teselas offline dentro de la política de OpenStreetMap
+
+**Decisión:** el Service Worker cachea con `CacheFirst` las teselas de OSM que el
+usuario ya ha visto (`osm-tiles`, máximo 300 entradas y 30 días). No se descargan
+zonas completas ni se precargan teselas alrededor del circuito.
+
+**Motivo:** la política de uso de teselas de OpenStreetMap prohíbe la descarga
+masiva y el prefetch. Cachear lo ya visitado es el máximo compatible sin un
+proveedor propio y cubre el caso real de F10: volver a ver sin conexión una zona
+que ya se consultó.
+
+**Consecuencia:** una zona nunca visitada no estará disponible offline. Para
+precargar zonas haría falta un proveedor de teselas con condiciones que lo
+permitan o teselas propias; queda fuera del alcance de esta entrega. La interfaz
+explica que el mapa se descarga de OSM y la caché se limita para no crecer sin
+control.
 
 ## Futuro (no implementado)
 

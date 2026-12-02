@@ -12,6 +12,7 @@ final class CircuitWidgetStore {
     private static final String KEY_NAME = "circuit_name";
     private static final String KEY_MUNICIPALITY = "municipality";
     private static final String KEY_UPDATED_AT = "updated_at";
+    private static final String KEY_PERSISTENT = "persistent_notification";
     private static final String KEY_TRANSITIONS = "transitions";
 
     private CircuitWidgetStore() {}
@@ -22,6 +23,7 @@ final class CircuitWidgetStore {
         String circuitName,
         String municipality,
         String updatedAt,
+        boolean persistentNotification,
         JSONArray transitions
     ) {
         prefs(context)
@@ -30,6 +32,7 @@ final class CircuitWidgetStore {
             .putString(KEY_NAME, circuitName)
             .putString(KEY_MUNICIPALITY, municipality)
             .putString(KEY_UPDATED_AT, updatedAt)
+            .putBoolean(KEY_PERSISTENT, persistentNotification)
             .putString(KEY_TRANSITIONS, transitions == null ? "[]" : transitions.toString())
             .apply();
     }
@@ -52,6 +55,10 @@ final class CircuitWidgetStore {
 
     static String updatedAt(Context context) {
         return value(context, KEY_UPDATED_AT);
+    }
+
+    static boolean persistentNotificationEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_PERSISTENT, false);
     }
 
     static JSONArray transitions(Context context) {

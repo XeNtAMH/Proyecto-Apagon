@@ -16,5 +16,19 @@
     <string name="widget_tap_hint">Toca para abrir la app</string>
     <string name="widget_outage_in">Sin luz en %1$s</string>
     <string name="widget_power_in">Luz en %1$s</string>
+    <string name="widget_outage_countdown">Sin luz en %s</string>
+    <string name="widget_power_countdown">Luz en %s</string>
     <string name="widget_stale">Abre la app para actualizar</string>
+
+    <string name="notification_channel_name">Estado del circuito</string>
+    <string name="notification_channel_description">Muestra si hay luz y cuánto falta para el próximo cambio.</string>
+    <string name="notification_no_data">SIN DATOS · configura el horario en la app</string>
+    <string name="notification_stale">ACTUALIZA · abre la app para actualizar</string>
+    <string name="notification_outage">SIN LUZ · vuelve en %1$s</string>
+    <string name="notification_power_countdown">CON LUZ · próximo apagón</string>
+    <string name="notification_outage_countdown">SIN LUZ · vuelve la luz</string>
+    <plurals name="notification_power">
+        <item quantity="one">CON LUZ · queda %1$s</item>
+        <item quantity="other">CON LUZ · quedan %1$s</item>
+    </plurals>
 </resources>
