@@ -312,6 +312,8 @@ código.
 - [ ] El botón Atrás se comporta de forma razonable.
 - [ ] Exportar e importar un respaldo funciona o está adaptado.
 - [ ] Las notificaciones nativas se programan y aparecen con la app cerrada.
+- [ ] El widget muestra estado y cuenta regresiva, y se repinta tras reiniciar.
+- [ ] La notificación fija se activa y desactiva, y se actualiza con la app cerrada.
 - [ ] La barra de estado no tapa el header.
 - [ ] `npm run typecheck`, `npm test` y `npm run build` siguen pasando.
 - [ ] Se documenta que actualizar la web exige recompilar el APK.

@@ -182,6 +182,18 @@ describe('parseUserSettings', () => {
     expect(settings.theme).toBe('system');
   });
 
+  it('normaliza la notificación fija de Android', () => {
+    expect(
+      parseUserSettings({ persistentNotificationEnabled: true })
+        .persistentNotificationEnabled,
+    ).toBe(true);
+    expect(
+      parseUserSettings({ persistentNotificationEnabled: 'sí' })
+        .persistentNotificationEnabled,
+    ).toBe(false);
+    expect(parseUserSettings({}).persistentNotificationEnabled).toBe(false);
+  });
+
   it('acepta una fuente HTTPS y elimina espacios sobrantes', () => {
     const settings = parseUserSettings({
       schedulesUrl: '  https://ejemplo.com/horarios.json  ',

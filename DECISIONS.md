@@ -217,21 +217,21 @@ modelo. El presupuesto de JS inicial se fija en 90 kB gzip.
 
 ## 19. Búsqueda del circuito por punto más cercano
 
-**Decisión:** `public/geo/circuits-points.json` contiene ~6.855 puntos con
-`lat`, `lng`, `circuitId`, `circuitName` y `municipality`. La app busca el más
-cercano con la fórmula de Haversine en `src/lib/circuitLookup.ts` (sin
-dependencias) y acepta el resultado solo si está a **15 km o menos**. El fetch
-es perezoso: se dispara al abrir el mapa, el buscador o pulsar «Usar mi
+**Decisión:** `public/geo/circuits-points.json` contiene ~6.530 puntos con
+`lat`, `lng`, `circuitId`, `circuitName`, `municipality` y `province`. La app
+busca el más cercano con la fórmula de Haversine en `src/lib/circuitLookup.ts`
+(sin dependencias) y acepta el resultado solo si está a **15 km o menos**. El
+fetch es perezoso: se dispara al abrir el mapa, el buscador o pulsar «Usar mi
 ubicación», nunca en el arranque, y se guarda en una caché en memoria. El
-buscador por nombre, municipio o ID (`src/lib/circuitSearch.ts`) es el camino
-principal sin conexión y la alternativa accesible al mapa.
+buscador por nombre, municipio, provincia o ID (`src/lib/circuitSearch.ts`) es el
+camino principal sin conexión y la alternativa accesible al mapa.
 
 **Motivo:** es más robusto y barato que mantener polígonos por provincia: los
-puntos ya existen, funcionan en todo el país y un cálculo Haversine sobre 6.855
+puntos ya existen, funcionan en todo el país y un cálculo Haversine sobre 6.530
 entradas es instantáneo en gama baja. No se inventan geometrías.
 
 **Consecuencia:** las páginas usan Leaflet solo en su chunk lazy. El JSON de
-puntos no se precachea (pesa ~800 kB); el Service Worker lo guarda con
+puntos no se precachea (pesa ~894 kB); el Service Worker lo guarda con
 `CacheFirst` la primera vez que se usa, así que la segunda búsqueda funciona sin
 conexión. Si el `circuitId` encontrado no existe todavía en los horarios, se
 crea un registro `placeholder` sin ventanas de luz, que Inicio muestra como
@@ -256,10 +256,86 @@ los respaldos y la descarga sigue condicionada por `updatedAt`. Como el Service
 Worker solo cachea el `schedules.json` del mismo origen, una fuente externa
 depende de IndexedDB y de la red; nunca bloquea la pintura inicial.
 
+## 21. Filtro por provincia y municipio en el buscador
+
+**Decisión:** el script de descarga conserva `provinceName` de la API y el
+buscador expone filtros encadenados de provincia y municipio. El filtro se
+aplica a cada punto **antes** de deduplicar circuitos.
+
+**Motivo:** un mismo circuito puede tener puntos en varios municipios (por
+ejemplo, `1233` aparece en San Juan y Martínez, Guane y Sandino). Si se
+deduplicara primero, el circuito podría quedar asociado a un solo municipio y
+desaparecer al filtrar por otro de sus puntos. Filtrar por punto y deduplicar
+después mantiene el resultado correcto y permite buscar por provincia sin
+inventar polígonos.
+
+**Consecuencia:** `listMunicipalities(points, province)` limita las opciones al
+cambiar de provincia. El texto de búsqueda incluye nombre, municipio, provincia
+e ID. El JSON crece un poco (~894 kB), pero sigue fuera del precache.
+
+## 22. Widget de Android sin JavaScript en segundo plano
+
+**Decisión:** la PWA calcula las transiciones de estado de los próximos ~31 días
+(`src/lib/widgetSnapshot.ts`) y las envía a un plugin Capacitor
+(`CircuitWidgetPlugin`). El widget nativo lee las transiciones de
+SharedPreferences, pinta el estado actual y la cuenta regresiva, y programa con
+`AlarmManager` el siguiente cambio. Un receptor rearma la alarma al reiniciar,
+cambiar la hora/zona horaria, actualizar el APK o conceder alarmas exactas.
+
+**Motivo:** un App Widget no puede ejecutar la lógica TypeScript de horarios con
+la app cerrada. Entregar las transiciones por adelantado evita duplicar el motor
+de ventanas en Java y mantiene una única fuente de verdad. Programar una alarma
+por cambio es más barato y fiable que un `updatePeriodMillis` periódico.
+
+**Consecuencia:** si no hay horario, el widget muestra **SIN DATOS**. Si se
+agotan las transiciones (más de ~31 días sin abrir la app), muestra
+**ACTUALIZA** en lugar de afirmar un estado obsoleto. Sin permiso de alarmas
+exactas el refresco puede retrasarse. Un cambio de zona horaria no recalcula las
+transiciones hasta que se vuelve a abrir la app. La notificación fija reutiliza
+las mismas transiciones y la misma alarma. La cuenta regresiva se pinta con
+`Chronometer` (widget y notificación), así que avanza sola sin alarmas por
+minuto.
+
+## 23. Notificación fija de Android
+
+**Decisión:** `CircuitNotification` publica una notificación `ongoing` en el
+canal `circuit_status`, con importancia baja (sin sonido), el estado actual y la
+cuenta regresiva. Se activa con un interruptor propio en Ajustes, independiente
+de los recordatorios de apagón, y se actualiza con la misma alarma que el widget.
+Se cancela al desactivarla o al quedarse sin circuito.
+
+**Motivo:** F7 pide ver el estado sin abrir la app. El widget cubre la pantalla de
+inicio, pero la notificación fija está disponible desde cualquier pantalla.
+Separarla de `notificationsEnabled` evita mezclar dos expectativas: una
+notificación es informativa y permanente; la otra es un aviso puntual antes de un
+apagón. La cuenta regresiva usa `Chronometer` en Android 7.0 o superior y texto
+estático en versiones anteriores.
+
+**Consecuencia:** requiere `POST_NOTIFICATIONS` en Android 13 o superior. Si el
+permiso se deniega, la app lo avisa en Ajustes y no publica nada. Sin alarmas
+exactas el texto puede retrasarse unos minutos. No hay servicio en primer plano
+ni se ejecuta JavaScript con la app cerrada.
+
+## 24. Teselas offline dentro de la política de OpenStreetMap
+
+**Decisión:** el Service Worker cachea con `CacheFirst` las teselas de OSM que el
+usuario ya ha visto (`osm-tiles`, máximo 300 entradas y 30 días). No se descargan
+zonas completas ni se precargan teselas alrededor del circuito.
+
+**Motivo:** la política de uso de teselas de OpenStreetMap prohíbe la descarga
+masiva y el prefetch. Cachear lo ya visitado es el máximo compatible sin un
+proveedor propio y cubre el caso real de F10: volver a ver sin conexión una zona
+que ya se consultó.
+
+**Consecuencia:** una zona nunca visitada no estará disponible offline. Para
+precargar zonas haría falta un proveedor de teselas con condiciones que lo
+permitan o teselas propias; queda fuera del alcance de esta entrega. La interfaz
+explica que el mapa se descarga de OSM y la caché se limita para no crecer sin
+control.
+
 ## Futuro (no implementado)
 
 - Backend opcional con notificaciones push reales.
 - Sincronización entre dispositivos y cuentas.
 - Editor de fechas específicas más avanzado.
 - Pruebas E2E con Playwright y auditoría automatizada de accesibilidad.
-- Widget nativo de Android con el estado actual.

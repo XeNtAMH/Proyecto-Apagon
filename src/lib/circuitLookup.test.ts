@@ -7,6 +7,7 @@ const POINTS = [
     circuitId: 'c-centro',
     circuitName: 'Centro',
     municipality: 'Municipio Centro',
+    province: 'Provincia Centro',
   },
   {
     lat: 22.41,
@@ -14,6 +15,7 @@ const POINTS = [
     circuitId: 'c-norte',
     circuitName: 'Norte',
     municipality: 'Municipio Norte',
+    province: 'Provincia Norte',
   },
 ];
 
@@ -79,6 +81,7 @@ describe('findClosestCircuit', () => {
     expect(result.circuitId).toBe('c-centro');
     expect(result.circuitName).toBe('Centro');
     expect(result.municipality).toBe('Municipio Centro');
+    expect(result.province).toBe('Provincia Centro');
     expect(result.distanceMeters).toBeGreaterThanOrEqual(0);
     expect(result.distanceMeters).toBeLessThan(100);
   });

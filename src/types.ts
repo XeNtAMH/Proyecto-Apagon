@@ -82,6 +82,11 @@ export interface UserSettings {
   notificationLeadMinutes: number;
   theme: Theme;
   notificationsEnabled: boolean;
+  /**
+   * Notificación fija de Android con el estado actual. Es independiente de los
+   * recordatorios de apagón: se actualiza en cada cambio sin abrir la app.
+   */
+  persistentNotificationEnabled: boolean;
   activeDeviceId: string | null;
   /**
    * URL HTTPS opcional desde la que se descargan los horarios. Si es `null` se
@@ -115,6 +120,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   notificationLeadMinutes: 15,
   theme: 'system',
   notificationsEnabled: false,
+  persistentNotificationEnabled: false,
   activeDeviceId: null,
   schedulesUrl: null,
 };

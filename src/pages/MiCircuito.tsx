@@ -6,6 +6,7 @@ import {
 } from '../lib/circuitLookup';
 import {
   listMunicipalities,
+  listProvinces,
   searchCircuits,
   type CircuitSearchMatch,
 } from '../lib/circuitSearch';
@@ -22,6 +23,7 @@ interface Candidate {
   circuitId: string;
   name: string;
   municipality: string | null;
+  province: string | null;
   distanceMeters: number | null;
 }
 
@@ -71,8 +73,9 @@ export function MiCircuitoPage() {
 
   const [searchPhase, setSearchPhase] = useState<SearchPhase>('idle');
   const [query, setQuery] = useState('');
+  const [province, setProvince] = useState('');
+  const [provinces, setProvinces] = useState<string[]>([]);
   const [municipality, setMunicipality] = useState('');
-  const [municipalities, setMunicipalities] = useState<string[]>([]);
   const [results, setResults] = useState<CircuitSearchMatch[]>([]);
   const [points, setPoints] = useState<Awaited<
     ReturnType<typeof prefetchCircuitPoints>
@@ -145,7 +148,7 @@ export function MiCircuitoPage() {
       .then((loaded) => {
         if (cancelled) return;
         setPoints(loaded);
-        setMunicipalities(listMunicipalities(loaded));
+        setProvinces(listProvinces(loaded));
         setSearchPhase('ready');
       })
       .catch(() => {
@@ -159,10 +162,17 @@ export function MiCircuitoPage() {
     };
   }, [flow]);
 
+  const municipalities = useMemo(
+    () => (points ? listMunicipalities(points, province) : []),
+    [points, province],
+  );
+
   useEffect(() => {
     if (!points) return;
-    setResults(searchCircuits(points, query, { municipality, limit: 40 }));
-  }, [points, query, municipality]);
+    setResults(
+      searchCircuits(points, query, { province, municipality, limit: 40 }),
+    );
+  }, [points, query, province, municipality]);
 
   useEffect(() => {
     if (flow !== 'mapa') return;
@@ -204,6 +214,7 @@ export function MiCircuitoPage() {
           circuitId: result.circuitId,
           name: result.circuitName,
           municipality: result.municipality || null,
+          province: result.province || null,
           distanceMeters: result.distanceMeters,
         });
         setLookupPhase('found');
@@ -322,12 +333,15 @@ export function MiCircuitoPage() {
 
   const resultSummary = useMemo(() => {
     if (!candidate) return '';
-    if (candidate.municipality && candidate.distanceMeters !== null) {
-      return `${candidate.municipality} · a ${formatDistance(
+    const place = [candidate.province, candidate.municipality]
+      .filter(Boolean)
+      .join(' · ');
+    if (place && candidate.distanceMeters !== null) {
+      return `${place} · a ${formatDistance(
         candidate.distanceMeters,
       )} de tu ubicación`;
     }
-    if (candidate.municipality) return candidate.municipality;
+    if (place) return place;
     if (candidate.distanceMeters !== null) {
       return `A ${formatDistance(candidate.distanceMeters)} de tu ubicación`;
     }
@@ -339,6 +353,7 @@ export function MiCircuitoPage() {
       circuitId: match.circuitId,
       name: match.circuitName,
       municipality: match.municipality || null,
+      province: match.province || null,
       distanceMeters: null,
     });
     setFeedback(null);
@@ -426,6 +441,25 @@ export function MiCircuitoPage() {
             </label>
 
             <label className="field">
+              <span>Provincia</span>
+              <select
+                value={province}
+                onChange={(event) => {
+                  setProvince(event.target.value);
+                  setMunicipality('');
+                }}
+                disabled={searchPhase !== 'ready'}
+              >
+                <option value="">Todas las provincias</option>
+                {provinces.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
               <span>Municipio</span>
               <select
                 value={municipality}
@@ -480,8 +514,10 @@ export function MiCircuitoPage() {
                   >
                     <strong>{match.circuitName}</strong>
                     <span>
-                      {match.municipality || 'Municipio sin datos'} · ID{' '}
-                      {match.circuitId}
+                      {[match.province, match.municipality]
+                        .filter(Boolean)
+                        .join(' · ') || 'Ubicación sin datos'}{' '}
+                      · ID {match.circuitId}
                     </span>
                   </button>
                 </li>
@@ -599,7 +635,8 @@ export function MiCircuitoPage() {
             © OpenStreetMap
           </a>
           . La ubicación no se envía a nuestros servidores; las teselas del mapa
-          sí se descargan de OpenStreetMap.
+          sí se descargan de OpenStreetMap. Las zonas que ya has visto se guardan
+          para consultarlas sin conexión.
         </p>
       </footer>
     </div>

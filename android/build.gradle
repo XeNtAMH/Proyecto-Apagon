@@ -19,6 +19,28 @@ buildscript {
 
 apply from: "variables.gradle"
 
+// Los módulos incluidos (por ejemplo :capacitor-android) traen su propio
+// buildscript y no heredan los espejos de este archivo. Se inyectan antes de
+// evaluarlos para que el build funcione donde Google Maven no está disponible.
+gradle.beforeProject { project ->
+    project.buildscript.repositories {
+        maven { url 'https://repo.huaweicloud.com/repository/maven/' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/central' }
+    }
+}
+
+// AGP 8.7 pide por defecto Build Tools 34, que no siempre está instalado.
+// Se usa la versión declarada en variables.gradle para todos los módulos.
+subprojects {
+    plugins.withId('com.android.application') {
+        android.buildToolsVersion = rootProject.ext.buildToolsVersion
+    }
+    plugins.withId('com.android.library') {
+        android.buildToolsVersion = rootProject.ext.buildToolsVersion
+    }
+}
+
 allprojects {
     repositories {
         maven { url 'https://repo.huaweicloud.com/repository/maven/' }

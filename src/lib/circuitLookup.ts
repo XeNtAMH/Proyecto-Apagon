@@ -12,12 +12,14 @@ export interface CircuitPoint {
   circuitId: string;
   circuitName: string;
   municipality: string;
+  province: string;
 }
 
 export interface ClosestCircuit {
   circuitId: string;
   circuitName: string;
   municipality: string;
+  province: string;
   distanceMeters: number;
 }
 
@@ -101,6 +103,7 @@ export function parseCircuitPoints(value: unknown): CircuitPoint[] {
       circuitId,
       circuitName,
       municipality: cleanText(raw.municipality, 120) ?? '',
+      province: cleanText(raw.province, 120) ?? '',
     });
   }
 
@@ -201,6 +204,7 @@ export async function findClosestCircuit(
     circuitId: nearest.circuitId,
     circuitName: nearest.circuitName,
     municipality: nearest.municipality,
+    province: nearest.province,
     distanceMeters: nearestDistance,
   };
 }

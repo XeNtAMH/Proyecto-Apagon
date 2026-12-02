@@ -44,6 +44,7 @@ function cleanPoint(point) {
     municipality: String(
       point.municipalityName ?? point.municipality ?? '',
     ).trim(),
+    province: String(point.provinceName ?? point.province ?? '').trim(),
   };
 }
 
@@ -118,11 +119,15 @@ if (failures.length > 0 && !allowPartial) {
     process.exitCode = 1;
   } else {
     const uniqueCircuits = new Set(points.map((point) => point.circuitId)).size;
+    const uniqueProvinces = new Set(
+      points.map((point) => point.province).filter(Boolean),
+    ).size;
     const tmpPath = `${targetPath}.tmp`;
     await writeFile(tmpPath, JSON.stringify(points), 'utf8');
     await rename(tmpPath, targetPath);
     console.log(
-      `\nGuardados ${points.length} puntos de ${uniqueCircuits} circuitos en ${targetPath}`,
+      `\nGuardados ${points.length} puntos de ${uniqueCircuits} circuitos ` +
+        `en ${uniqueProvinces} provincias (${targetPath})`,
     );
   }
 }
